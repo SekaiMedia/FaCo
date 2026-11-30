@@ -71,8 +71,8 @@ class Einstellungsseite(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node.js fehlt")
     def test_suche(self):
         source = re.search(r"const matches = .*?;\n", PANEL, re.S).group(0)
-        text = "tyds 08 binary_sensor.tyds_08_kuche_contact küche"
-        cases = {"": True, "küche": True, "KÜCHE tyds": True, "08 küche": True, "büro": False, "küche büro": False}
+        text = "kontakt 08 binary_sensor.kontakt_08_kueche küche"
+        cases = {"": True, "küche": True, "KÜCHE kontakt": True, "08 küche": True, "büro": False, "küche büro": False}
         script = source + f"console.log(JSON.stringify({json.dumps(list(cases))}.map((q) => matches(q, {json.dumps(text)}))));"
         out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
         self.assertEqual(dict(zip(cases, json.loads(out))), cases)

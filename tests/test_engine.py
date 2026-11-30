@@ -460,9 +460,9 @@ class Werkzeuge(unittest.TestCase):
     def test_schlafen_ueber_leistung(self):
         self.assertTrue(sleep_on("on", None))
         self.assertFalse(sleep_on("off", None))
-        self.assertTrue(sleep_on("35.2", 5))  # CPAP läuft
+        self.assertTrue(sleep_on("35.2", 5))  # Gerät läuft
         self.assertFalse(sleep_on("1.1", 5))  # Standby
-        self.assertTrue(sleep_on("5", 5))  # „ab 5 W“: CPAP läuft mit genau 5 W
+        self.assertTrue(sleep_on("5", 5))  # „ab 5 W“: das Gerät läuft mit genau 5 W
         self.assertFalse(sleep_on("4.9", 5))
         self.assertFalse(sleep_on("unavailable", 5))
         self.assertFalse(sleep_on(None, 5))
@@ -505,16 +505,16 @@ class Werkzeuge(unittest.TestCase):
         self.assertFalse(at_least(None, 24))
 
     def test_sicherheit_ausloeser(self):
-        alarm = {"entity": "alarm_control_panel.alarmo", "states": ["triggered"], "home": None, "away": 0}
+        alarm = {"entity": "alarm_control_panel.alarmanlage", "states": ["triggered"], "home": None, "away": 0}
         rauch = {"entity": "binary_sensor.rauch", "states": ["on"], "home": 100, "away": 100}
         both = [alarm, rauch]
-        self.assertIsNone(safety_trigger(both, {"alarm_control_panel.alarmo": "armed_away"}, False))
-        self.assertEqual(safety_trigger(both, {"alarm_control_panel.alarmo": "triggered"}, False), ("alarm_control_panel.alarmo", 0))
+        self.assertIsNone(safety_trigger(both, {"alarm_control_panel.alarmanlage": "armed_away"}, False))
+        self.assertEqual(safety_trigger(both, {"alarm_control_panel.alarmanlage": "triggered"}, False), ("alarm_control_panel.alarmanlage", 0))
         # zu Hause tut der Alarm nichts, damit niemand eingesperrt wird
-        self.assertIsNone(safety_trigger(both, {"alarm_control_panel.alarmo": "triggered"}, True))
+        self.assertIsNone(safety_trigger(both, {"alarm_control_panel.alarmanlage": "triggered"}, True))
         # Rauch geht immer hoch, auch wenn der Alarm vorne steht und nichts tut
         self.assertEqual(
-            safety_trigger(both, {"alarm_control_panel.alarmo": "triggered", "binary_sensor.rauch": "on"}, True),
+            safety_trigger(both, {"alarm_control_panel.alarmanlage": "triggered", "binary_sensor.rauch": "on"}, True),
             ("binary_sensor.rauch", 100),
         )
 
