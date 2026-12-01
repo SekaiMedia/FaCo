@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          fetch-depth: 0  # alle Tags, für die Versionshinweise seit dem letzten Tag
       - name: Tests
         run: python -m unittest discover -s tests
       - name: Version im Manifest prüfen
@@ -20,7 +22,17 @@ jobs:
           tag="${GITHUB_REF_NAME#v}"
           manifest=$(python -c "import json;print(json.load(open('custom_components/facade_conductor/manifest.json'))['version'])")
           test "$tag" = "$manifest" || { echo "Tag $tag passt nicht zu manifest.json $manifest"; exit 1; }
+      # GitHub baut Hinweise nur aus Pull Requests; ohne die stünde im Update-Dialog nur ein Link.
+      # Deshalb die Commit-Nachrichten seit dem letzten Tag, ohne die Zeile mit der Versionsnummer;
+      # eine stabile Version zählt ab der letzten stabilen, damit die Betas dazwischen mit drinstehen.
+      - name: Versionshinweise aus den Commits
+        run: |
+          case "$GITHUB_REF_NAME" in *-*) skip="" ;; *) skip="*-*" ;; esac
+          prev=$(git describe --tags --abbrev=0 ${skip:+--exclude "$skip"} "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          git log --format='### %s%n%n%b' "${prev:+$prev..}${GITHUB_REF_NAME}" | grep -v '^Version 20[0-9][0-9]\.' > notes.md
+          cat notes.md
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2.6.2
         with:
           prerelease: ${{ contains(github.ref_name, '-') }}
+          body_path: notes.md
           generate_release_notes: true
