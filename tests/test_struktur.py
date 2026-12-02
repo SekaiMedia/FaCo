@@ -1,6 +1,7 @@
 """Was erst beim Import in Home Assistant auffiele; die Tests laufen ohne Home Assistant."""
 
 import ast
+import re
 import unittest
 from pathlib import Path
 
@@ -26,6 +27,14 @@ class Struktur(unittest.TestCase):
                         else:
                             seen_default = name
 
+
+    def test_tageslicht_einmal_von_der_platte(self):
+        # Der Merker reist mit dem Protokoll durch jedes Neuladen. Ein Neuladen vor dem Start reicht ein
+        # ungeladenes weiter, dann lädt der Nachfolger; sonst überschriebe er die Datei mit fast nichts.
+        source = (BASE / "conductor.py").read_text(encoding="utf-8")
+        start = re.search(r"\n    async def async_start\(self\).*?\n    @callback", source, re.S).group(0)
+        self.assertRegex(start, r"if not self\.daylog\.loaded:\n.*async_load\(\).*\n.*\n\s+self\.daylog\.loaded = True")
+        self.assertRegex(source, re.compile(r"def _save_daylog\(self\).{0,200}?if self\.daylog\.loaded and self\.daylog\.save_due", re.S))
 
     def test_kein_deviceinfo_entpacken(self):
         # **device_info ist seit Home Assistant 2026.12 abgekündigt und bricht in 2027.12

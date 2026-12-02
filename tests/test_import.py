@@ -4,6 +4,7 @@ Fängt Fehler, die erst beim Laden auffallen (Beta 13: Feldreihenfolge einer Dat
 installiertes Home Assistant. Ob die echten Schnittstellen passen, prüft das nicht.
 """
 
+import asyncio
 import importlib
 import importlib.abc
 import importlib.machinery
@@ -71,21 +72,39 @@ class _Finder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
 
 
 class ImportOhneHomeAssistant(unittest.TestCase):
-    def test_alle_module_laden(self):
-        finder = _Finder()
-        saved = dict(sys.modules)
-        sys.meta_path.insert(0, finder)
+    def setUp(self):
+        self.finder = _Finder()
+        self.saved = dict(sys.modules)
+        sys.meta_path.insert(0, self.finder)
         sys.path.insert(0, str(ROOT))
-        try:
-            for path in sorted((ROOT / "custom_components" / "facade_conductor").glob("*.py")):
-                name = "custom_components.facade_conductor" + ("" if path.stem == "__init__" else f".{path.stem}")
-                with self.subTest(module=name):
-                    importlib.import_module(name)
-        finally:
-            sys.meta_path.remove(finder)
-            sys.path.remove(str(ROOT))
-            for name in set(sys.modules) - set(saved):
-                del sys.modules[name]
+
+    def tearDown(self):
+        sys.meta_path.remove(self.finder)
+        sys.path.remove(str(ROOT))
+        for name in set(sys.modules) - set(self.saved):
+            del sys.modules[name]
+
+    def test_alle_module_laden(self):
+        for path in sorted((ROOT / "custom_components" / "facade_conductor").glob("*.py")):
+            name = "custom_components.facade_conductor" + ("" if path.stem == "__init__" else f".{path.stem}")
+            with self.subTest(module=name):
+                importlib.import_module(name)
+
+    def test_tageslicht_ablage_je_eintrag_einmal(self):
+        # sonst löscht das Entfernen nur eine neue Instanz, und die alte schreibt die Datei gleich wieder
+        conductor = importlib.import_module("custom_components.facade_conductor.conductor")
+        hass = types.SimpleNamespace(data={})
+        self.assertIs(conductor.daylog_store(hass, "a"), conductor.daylog_store(hass, "a"))
+        self.assertIsNot(conductor.daylog_store(hass, "a"), conductor.daylog_store(hass, "b"))
+        self.assertIn("daylog", conductor.KEEP_HOUSE)
+
+    def test_entfernen_raeumt_tageslicht_und_merkzustand(self):
+        integration = importlib.import_module("custom_components.facade_conductor")
+        store = mock.AsyncMock()
+        hass = types.SimpleNamespace(data={"facade_conductor": {"kept": {"house": {}}, "daylog_stores": {"e1": store}}})
+        asyncio.run(integration.async_remove_entry(hass, types.SimpleNamespace(entry_id="e1")))
+        store.async_remove.assert_awaited_once()
+        self.assertEqual(hass.data["facade_conductor"], {"daylog_stores": {}})
 
 
 if __name__ == "__main__":

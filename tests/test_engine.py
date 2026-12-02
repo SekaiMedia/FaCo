@@ -18,6 +18,7 @@ _spec.loader.exec_module(_engine)
 
 from facade_engine import (  # noqa: E402
     CommandLog,
+    DayLog,
     Decision,
     direction_range,
     phase_for,
@@ -220,6 +221,67 @@ class Werkzeuge(unittest.TestCase):
         # wechselnd 100 und 3000 lx: im Mittel dunkel, aber stark schwankend
         t_storm = next(t for t in range(60, 2000, 60) if stormy.update(100 if t % 120 else 3000, t))
         self.assertGreater(t_storm, t_calm)
+
+    def test_licht_merkt_das_mittel(self):
+        f = LuxFilter(2500, 4000)
+        f.update(1000, 0)
+        f.update(3000, 60)
+        self.assertEqual(f.mean, 2000)
+        f.update(500, 700)  # die ersten beiden sind älter als 10 Minuten
+        self.assertEqual(f.mean, 500)
+
+    def test_tagesprotokoll_je_minute_ein_punkt(self):
+        log = DayLog()
+        self.assertTrue(log.add(120, 10, 10))
+        self.assertFalse(log.add(150, 20.04, 15))  # dieselbe Minute: der letzte Wert zählt
+        self.assertTrue(log.add(185, 30, 20))
+        self.assertEqual(log.points, [[120, 20.0, 15], [180, 30, 20]])
+
+    def test_tagesprotokoll_vergisst_nach_24_stunden(self):
+        log = DayLog()
+        for t in range(0, 2 * 86400, 600):
+            log.add(t, 1, 1)
+        self.assertEqual(log.points[0][0], 2 * 86400 - 600 - 86400)
+        self.assertEqual(len(log.points), 145)
+
+    def test_tagesprotokoll_wechsel(self):
+        log = DayLog()
+        log.phase(0, "day", "start")
+        log.phase(10, "day", "light")  # keine neue Phase, kein Strich
+        log.phase(50000, "dusk", "light")
+        log.phase(80000, "night", "time")
+        log.phase(100000, "day", "light")
+        # Fenster ab 13600: dort gilt noch „day“ vom Start, der Wechsel bleibt als Anfangsphase
+        self.assertEqual([e[1] for e in log.events], ["day", "dusk", "night", "day"])
+        log.phase(150000, "dusk", "light")
+        # Fenster ab 63600: jetzt reicht „dusk“ von 50000 als Anfang, der Start fällt weg
+        self.assertEqual([e[0] for e in log.events], [50000, 80000, 100000, 150000])
+
+    def test_tagesprotokoll_uebersteht_neustart(self):
+        log = DayLog()
+        log.add(60, 5, 5)
+        log.add(86400 + 120, 7, 6)
+        log.phase(100, "night", "start")
+        copy = DayLog()
+        copy.load(log.dump(), 86400 + 120)
+        self.assertEqual(copy.dump(), log.dump())
+        copy.load(log.dump(), 3 * 86400)  # zwei Tage aus: Punkte weg, Anfangsphase bleibt
+        self.assertEqual(copy.points, [])
+        self.assertEqual(copy.events, [[100, "night", "start"]])
+
+    def test_tagesprotokoll_speichern_gedrosselt(self):
+        # gedrosselt, nicht verschoben: auch bei einem Punkt je Minute kommt alle 10 Minuten ein Schreiben
+        log = DayLog()
+        due = [t for t in range(0, 3600, 60) if log.save_due(t)]
+        self.assertEqual(due, [0, 600, 1200, 1800, 2400, 3000])
+
+    def test_tagesprotokoll_abruf_schneidet_veraltetes_ab(self):
+        # Sensor meldet nicht mehr: ohne add kein Abschneiden, der Abruf muss es selbst tun
+        log = DayLog()
+        log.add(60, 5, 5)
+        log.phase(60, "day", "start")
+        self.assertEqual(len(log.dump()["points"]), 1)
+        self.assertEqual(log.dump(60 + 2 * 86400), {"points": [], "events": [[60, "day", "start"]]})
 
     def test_abendkuehlung_flattert_nicht(self):
         self.assertTrue(warm_step("24.0", 24, False))

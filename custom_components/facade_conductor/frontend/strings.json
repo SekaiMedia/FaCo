@@ -69,7 +69,7 @@
     "windows_open": "Fenster ganz offen: Rollladen auf {pos} %",
     "windows_open_hint": "Nachts und beim Schlafen bleibt es auch bei ganz offenem Fenster beim Spalt der Kipp-Position.",
     "windows_list": "Fenster in deinen Räumen",
-    "counts_as": "zählt als {m}",
+    "counts_as": "offen zählt als {m}",
     "windows_room_hint": "Welcher Kontakt zu welchem Raum gehört, stellst du unter „Räume“ ein.",
     "weather_entity": "Wetter mit Vorhersage",
     "hot_temperature": "Heißer Tag ab (°C)",
@@ -282,7 +282,16 @@
     "mold_high": "Schimmel hoch · {room} {rh} %",
     "mold_missing": "Schimmel: {what} fehlt",
     "air_now": "lüften",
-    "more_covers": "Weitere Rollläden: {n}"
+    "more_covers": "Weitere Rollläden: {n}",
+    "day_title": "Letzte 24 Stunden",
+    "day_now": "jetzt {v} lx · {phase} seit {time}",
+    "day_empty": "Die Kurve füllt sich ab jetzt, ein Punkt je Minute.",
+    "day_dark": "dunkel unter {v} lx",
+    "day_bright": "hell über {v} lx",
+    "day_mean": "Mittel über 10 Minuten, danach entscheidet Facade Conductor",
+    "day_raw": "Messwert",
+    "day_band": "Zwischenbereich: der letzte Zustand bleibt",
+    "day_marks": "Wechsel durch Licht, gestrichelt nach Uhrzeit"
   },
   "en": {
     "tab_overview": "Overview",
@@ -354,7 +363,7 @@
     "windows_open": "Window fully open: shutter at {pos} %",
     "windows_open_hint": "At night and during sleep, a fully open window also only gets the gap of the tilted position.",
     "windows_list": "Windows in your rooms",
-    "counts_as": "counts as {m}",
+    "counts_as": "open counts as {m}",
     "windows_room_hint": "Which contact belongs to which room is set under \"Rooms\".",
     "weather_entity": "Weather with forecast",
     "hot_temperature": "Hot day from (°C)",
@@ -567,6 +576,15 @@
     "mold_high": "Mould high · {room} {rh} %",
     "mold_missing": "Mould: {what} missing",
     "air_now": "air now",
-    "more_covers": "More covers: {n}"
+    "more_covers": "More covers: {n}",
+    "day_title": "Last 24 hours",
+    "day_now": "now {v} lx · {phase} since {time}",
+    "day_empty": "The chart fills from now on, one point per minute.",
+    "day_dark": "dark below {v} lx",
+    "day_bright": "bright above {v} lx",
+    "day_mean": "10-minute mean, Facade Conductor decides on it",
+    "day_raw": "Reading",
+    "day_band": "In between: the last state stays",
+    "day_marks": "Change by light, dashed by time of day"
   }
 }

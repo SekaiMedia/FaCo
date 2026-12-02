@@ -52,6 +52,79 @@ const worstMold = (rooms) =>
   rooms
     .filter((r) => r.mold in MOLD_RANK)
     .sort((a, b) => MOLD_RANK[b.mold] - MOLD_RANK[a.mold] || (b.humidity_spot ?? 0) - (a.humidity_spot ?? 0))[0] ?? null;
+// Tageslichtkurve: Zeit nach rechts, Helligkeit logarithmisch nach oben. Linear klebten 1500 und 3000 lx
+// am Boden, sobald mittags 100 000 lx gemessen werden.
+const DAY = { w: 720, h: 250, left: 40, right: 8, top: 56, bottom: 22 };
+// d: Antwort von facade_conductor/daylight; o: Schwellen, Texte und Zeitformat
+const daylightSvg = (d, o) => {
+  // in der echten Breite zeichnen: verkleinert wäre die Schrift am Handy unlesbar
+  const w = o.width || DAY.w;
+  const start = d.now - d.keep;
+  d = { ...d, points: d.points.filter((p) => p[0] >= start) }; // Älteres läge links neben der Achse
+  const bottom = DAY.h - DAY.bottom;
+  const r = (n) => Math.round(n * 10) / 10;
+  const x = (t) => r(DAY.left + ((t - start) / d.keep) * (w - DAY.left - DAY.right));
+  const top = 10 ** Math.ceil(Math.log10(Math.max(o.bright * 2, ...d.points.map((p) => p[1]))));
+  const y = (v) => r(bottom - (Math.log10(Math.max(v, 1)) / Math.log10(top)) * (bottom - DAY.top));
+  // fehlen mehr als drei Minuten, etwa bei einem Neustart, bleibt eine Lücke statt einer Geraden
+  const line = (i) => d.points.map((p, k) => `${k && p[0] - d.points[k - 1][0] <= 180 ? "L" : "M"}${x(p[0])} ${y(p[i])}`).join("");
+  const shade = d.events
+    .map((e, k) => [Math.max(e[0], start), d.events[k + 1]?.[0] ?? d.now, e[1]])
+    .filter(([from, to, phase]) => to > start && phase !== "day")
+    .map(([from, to, phase]) => `<rect class="${phase}" x="${x(from)}" y="${DAY.top}" width="${r(x(to) - x(from))}" height="${bottom - DAY.top}"/>`);
+  const grid = [];
+  for (let v = 1; v <= top; v *= 10) {
+    grid.push(`<line class="grid" x1="${DAY.left}" x2="${w - DAY.right}" y1="${y(v)}" y2="${y(v)}"/>`,
+      `<text x="${DAY.left - 4}" y="${y(v) + 4}" text-anchor="end">${v >= 1000 ? `${v / 1000}k` : v}</text>`);
+  }
+  // shortcut: Striche zur vollen UTC-Stunde; in Zeitzonen mit halben Stunden steht dort etwa 05:30, reicht zur Orientierung
+  for (let t = Math.ceil(start / 3600) * 3600; t < d.now; t += 3600) {
+    if (o.hour(t) % 6 === 0) grid.push(`<text x="${x(t)}" y="${DAY.h - 6}" text-anchor="middle">${esc(o.time(t))}</text>`);
+  }
+  // Beschriftung in die erste von drei Reihen, in der sie keine andere überdeckt (Breite geschätzt). Wird es
+  // zu eng, etwa am Handy, erst ohne Phase, dann nur mit Uhrzeit.
+  const changes = d.events.filter((e) => e[0] >= start && e[2] !== "start");
+  const texts = [
+    (e) => `${o.time(e[0])} ${o.label[e[1]]} · ${o.pos[e[1]]} %`,
+    (e) => `${o.time(e[0])} · ${o.pos[e[1]]} %`,
+    (e) => o.time(e[0]),
+  ];
+  const layout = (text, force) => {
+    const taken = [[], [], []];
+    const placed = [];
+    for (const e of changes) {
+      const at = x(e[0]);
+      const label = text(e);
+      const span = label.length * 6 + 8;
+      const left = at + span > w - DAY.right; // rechts kein Platz: nach links schreiben
+      const [from, to] = left ? [at - span, at] : [at, at + span];
+      let slot = taken.findIndex((row) => row.every(([a, b]) => to < a || from > b));
+      if (slot < 0 && !force) return null;
+      slot = slot < 0 ? 2 : slot;
+      taken[slot].push([from, to]);
+      placed.push({ e, at, label, left, row: 14 + slot * 13 });
+    }
+    return placed;
+  };
+  const marks = (layout(texts[0]) ?? layout(texts[1]) ?? layout(texts[2], true)).map(
+    // der Strich beginnt unter den Beschriftungen, sonst kreuzt er die der Nachbarn
+    ({ e, at, label, left, row }) => `<line class="mark ${e[2]}" x1="${at}" x2="${at}" y1="${DAY.top}" y2="${bottom}"/>
+        <text class="label" x="${left ? at - 4 : at + 4}" y="${row}" text-anchor="${left ? "end" : "start"}">${esc(label)}</text>`,
+  );
+  const end = w - DAY.right;
+  return `<svg class="daysvg" viewBox="0 0 ${w} ${DAY.h}" role="img" aria-label="${esc(o.title)}">
+    ${shade.join("")}
+    <rect class="band" x="${DAY.left}" y="${y(o.bright)}" width="${end - DAY.left}" height="${r(y(o.dark) - y(o.bright))}"/>
+    ${grid.join("")}
+    <line class="thr bright" x1="${DAY.left}" x2="${end}" y1="${y(o.bright)}" y2="${y(o.bright)}"/>
+    <line class="thr dark" x1="${DAY.left}" x2="${end}" y1="${y(o.dark)}" y2="${y(o.dark)}"/>
+    <text x="${end}" y="${y(o.bright) - 4}" text-anchor="end">${esc(o.brightText)}</text>
+    <text x="${end}" y="${y(o.dark) + 12}" text-anchor="end">${esc(o.darkText)}</text>
+    <path class="raw" d="${line(1)}"/>
+    <path class="mean" d="${line(2)}"/>
+    ${marks.join("")}
+  </svg>`;
+};
 const GROUPS = ["house", "floor", "room"];
 const EVENTS = ["unreachable", "manual", "safety", "rain", "window", "alarm", "climate"];
 const MODES = ["off", "dry_run", "auto"];
@@ -174,6 +247,7 @@ class FacadeConductorPanel extends HTMLElement {
 
   disconnectedCallback() {
     clearTimeout(this._timer);
+    clearTimeout(this._dayTimer);
     this._timer = null;
     this._compassStop();
   }
@@ -434,7 +508,12 @@ class FacadeConductorPanel extends HTMLElement {
       .map(
         (r) =>
           `<div class="row"><span>${esc(r.name)} · ${esc(this._name(r.data.window_sensor))}</span>
-          <span class="muted">${esc(this._stateText(r.data.window_sensor))}, ${esc(this._t("counts_as", { m: this._t(`means_${r.data.window_means || "tilted"}`) }))}</span></div>`,
+          <span class="muted">${esc(this._stateText(r.data.window_sensor))}${
+            // nur ein einfacher Kontakt braucht die Regel; Griff oder Kippsensor melden gekippt selbst
+            r.data.window_sensor.startsWith("binary_sensor.") && !r.data.window_tilt_sensor
+              ? ` · ${esc(this._t("counts_as", { m: this._t(`means_${r.data.window_means || "tilted"}`) }))}`
+              : ""
+          }</span></div>`,
       )
       .join("");
     return [
@@ -507,7 +586,7 @@ class FacadeConductorPanel extends HTMLElement {
            </div>`,
          )
          .join("")}
-       <div class="positions">
+       <div class="positions bottom">
          <label class="field">${esc(this._t("situation_entity"))}
            ${this._combo("x-entity", "draft", "safety", this._all, this._draft.safety)}</label>
          <label class="field">${esc(this._t("situation_states"))}
@@ -611,8 +690,66 @@ class FacadeConductorPanel extends HTMLElement {
          <label class="field">${esc(this._t("lux_dark"))} ${luxInput("lux_dark")}</label>
          <label class="field">${esc(this._t("lux_bright"))} ${luxInput("lux_bright")}</label>
        </div>
-       <p class="muted">${esc(this._t("daylight_hint"))}</p>`,
+       <p class="muted">${esc(this._t("daylight_hint"))}</p>
+       ${h.lux_sensor ? `<div class="daychart" id="daychart">${this._dayChart()}</div>` : ""}`,
     ];
+  }
+
+  // Kurve der letzten 24 Stunden; die Punkte kommen getrennt von info, siehe _loadDay
+  _dayChart() {
+    const d = this._day;
+    if (!d) return "";
+    const h = this._info.house;
+    const lang = this._hass.locale?.language || this._hass.language || "en";
+    const timeZone = this._hass.locale?.time_zone === "server" ? this._hass.config.time_zone : undefined;
+    const clock = new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone });
+    const hourOf = new Intl.DateTimeFormat("en", { hour: "numeric", hourCycle: "h23", timeZone });
+    const time = (t) => clock.format(new Date(t * 1000));
+    const label = Object.fromEntries(["day", "dusk", "night"].map((p) => [p, this._t(`phase_${p}`)]));
+    // „jetzt“ nur mit einem frischen Punkt; meldet der Sensor seit Stunden nichts, steht dort kein alter Wert
+    const last = d.points.at(-1)?.[0] > d.now - 300 ? d.points.at(-1) : null;
+    const since = d.events.at(-1);
+    const head = `<div class="row"><b>${esc(this._t("day_title"))}</b><span class="muted">${esc(
+      last && since ? this._t("day_now", { v: Math.round(last[2]), phase: label[since[1]], time: time(since[0]) }) : "",
+    )}</span></div>`;
+    if (!d.points.length) return `${head}<p class="muted">${esc(this._t("day_empty"))}</p>`;
+    // shortcut: die Breite gilt bis zum nächsten Nachladen der Kurve, nach einer Fensteränderung also bis zu einer Minute
+    const box = this.shadowRoot.getElementById("daychart");
+    if (box?.clientWidth) this._dayWidth = Math.max(320, Math.round(box.clientWidth));
+    const svg = daylightSvg(d, {
+      width: this._dayWidth,
+      dark: Number(h.lux_dark),
+      bright: Number(h.lux_bright),
+      darkText: this._t("day_dark", { v: h.lux_dark }),
+      brightText: this._t("day_bright", { v: h.lux_bright }),
+      title: this._t("day_title"),
+      label,
+      pos: this._info.positions,
+      time,
+      hour: (t) => Number(hourOf.format(new Date(t * 1000))),
+    });
+    const key = (cls, text) => `<span><i class="key ${cls}"></i>${esc(this._t(text))}</span>`;
+    return `${head}${svg}<div class="legend">${key("mean", "day_mean")}${key("raw", "day_raw")}${key("band", "day_band")}${key("mark", "day_marks")}</div>`;
+  }
+
+  async _loadDay() {
+    if (this._dayLoading) return; // jedes Neuzeichnen fragt, die Antwort kommt nur einmal
+    this._dayLoading = true;
+    clearTimeout(this._dayTimer);
+    try {
+      this._day = await this._hass.callWS({ type: "facade_conductor/daylight" });
+      this._dayAt = Date.now();
+    } catch (err) {
+      return; // ohne Kurve weiter; der nächste Aufruf der Seite versucht es erneut
+    } finally {
+      this._dayLoading = false;
+    }
+    const box = this.shadowRoot.getElementById("daychart");
+    // Panel inzwischen geschlossen: keinen neuen Abruf anstoßen, den niemand mehr beendet
+    if (!box || !this.isConnected) return;
+    // nur die Kurve tauschen: ein ganzes Neuzeichnen nähme eine laufende Eingabe mit
+    box.innerHTML = this._dayChart();
+    this._dayTimer = setTimeout(() => this.shadowRoot.getElementById("daychart") && this._loadDay(), 60000);
   }
 
   _sec_weather(info) {
@@ -1186,7 +1323,7 @@ class FacadeConductorPanel extends HTMLElement {
             </div>`,
           )
           .join("") || `<p class="muted">${esc(this._t("no_situations"))}</p>`}
-        <div class="positions">
+        <div class="positions bottom">
           <label class="field">${esc(this._t("situation_entity"))}
             ${this._combo("s-entity", "draft", "situation", this._all, this._draft.situation)}</label>
           <label class="field">${esc(this._t("situation_states"))}
@@ -1319,6 +1456,8 @@ class FacadeConductorPanel extends HTMLElement {
 
   _bind() {
     const root = this.shadowRoot;
+    // Tageslichtkurve sichtbar: holen, wenn noch keine da ist oder sie älter als eine Minute ist
+    if (root.getElementById("daychart") && !(Date.now() - this._dayAt < 60000)) this._loadDay();
     root.querySelectorAll("[data-tab]").forEach((el) =>
       el.addEventListener("click", () => (this._compassStop(), (this._tab = el.dataset.tab), this._render())),
     );
@@ -1588,7 +1727,8 @@ const STYLE = `
   .helpbox { background: var(--card-background-color); border-bottom: 1px solid var(--divider-color); padding: 4px 16px; font-size: 14px; }
   .helpbox p { margin: 8px 0; }
   .combo { position: relative; }
-  input.combo-input { width: 100%; box-sizing: border-box; padding-right: 36px; }
+  /* border-box zählt den Rand mit: 42 px wie die übrigen Felder mit 40 px Inhalt und Rand */
+  .combo input.combo-input { width: 100%; box-sizing: border-box; min-height: 42px; padding-right: 36px; }
   .combo-clear { position: absolute; right: 4px; top: 4px; width: 32px; height: 32px; border: 0; border-radius: 50%; background: none; color: var(--secondary-text-color); font-size: 20px; cursor: pointer; }
   .combo-list { position: absolute; z-index: 5; left: 0; right: 0; top: 100%; margin: 2px 0 0; padding: 4px 0; list-style: none; max-height: 280px; overflow: auto; background: var(--card-background-color); border: 1px solid var(--divider-color); border-radius: 6px; box-shadow: 0 4px 12px rgba(0, 0, 0, .3); }
   .combo-list li { display: flex; flex-direction: column; gap: 2px; padding: 6px 12px; font-size: 14px; color: var(--primary-text-color); cursor: pointer; }
@@ -1613,7 +1753,7 @@ const STYLE = `
   .split { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 16px; align-items: start; }
   @media (max-width: 760px) { .split { grid-template-columns: 1fr; } }
   .list { gap: 4px; padding: 8px; }
-  .room { font: inherit; display: flex; justify-content: space-between; gap: 8px; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 8px; background: none; color: inherit; cursor: pointer; text-align: left; }
+  .room { font: inherit; display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 8px; background: none; color: inherit; cursor: pointer; text-align: left; }
   .room[aria-current="true"] { background: rgba(var(--rgb-primary-color, 3, 169, 244), .2); }
   .add { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--divider-color); padding-top: 12px; margin-top: 8px; }
   .detail { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
@@ -1622,6 +1762,8 @@ const STYLE = `
   .checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 16px; max-height: 260px; overflow: auto; }
   .checks label { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 14px; }
   .positions { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+  /* Eingabezeilen ohne Zustandszeile: Felder unten bündig, auch wenn eine Beschriftung umbricht */
+  .positions.bottom { align-items: end; }
   .btn { font: inherit; font-size: 14px; font-weight: 500; min-height: 40px; padding: 0 16px; border-radius: 20px; border: 0; background: var(--primary-color); color: var(--text-primary-color, #fff); cursor: pointer; }
   .btn.danger { background: none; border: 1px solid var(--error-color, #db4437); color: var(--error-color, #db4437); }
   .sdot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; vertical-align: 1px; }
@@ -1645,6 +1787,21 @@ const STYLE = `
   .part { font: inherit; font-size: 14px; display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; border-radius: 18px; border: 1px solid var(--divider-color); background: none; color: var(--primary-text-color); cursor: pointer; }
   .part[aria-current="true"] { background: rgba(var(--rgb-primary-color, 3, 169, 244), .2); border-color: transparent; }
   .part .muted { margin-left: 6px; }
+  .daychart { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--divider-color); padding-top: 12px; }
+  .daysvg { width: 100%; height: auto; font-size: 11px; }
+  .daysvg text { fill: var(--secondary-text-color); }
+  .daysvg text.label { fill: var(--primary-text-color); }
+  .daysvg .grid { stroke: var(--divider-color); stroke-width: .5; }
+  .daysvg rect.night { fill: rgba(127, 127, 127, .22); } .daysvg rect.dusk { fill: rgba(127, 127, 127, .1); }
+  .daysvg .band { fill: rgba(255, 166, 0, .15); }
+  .daysvg .thr { stroke-dasharray: 5 4; } .daysvg .thr.bright { stroke: var(--warning-color, #ffa600); } .daysvg .thr.dark { stroke: var(--info-color, #039be5); }
+  .daysvg .raw { fill: none; stroke: var(--secondary-text-color); stroke-width: 1; opacity: .6; }
+  .daysvg .mean { fill: none; stroke: var(--primary-color); stroke-width: 2.5; stroke-linejoin: round; }
+  .daysvg .mark { stroke: var(--primary-text-color); stroke-width: 1; } .daysvg .mark.time { stroke-dasharray: 2 3; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--secondary-text-color); }
+  .key { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: 3px; }
+  .key.mean { background: var(--primary-color); } .key.raw { height: 1px; background: var(--secondary-text-color); }
+  .key.band { height: 10px; vertical-align: -1px; background: rgba(255, 166, 0, .3); } .key.mark { width: 1px; height: 12px; vertical-align: -2px; background: var(--primary-text-color); }
   .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #323232; color: #fff; padding: 12px 20px; border-radius: 8px; font-size: 14px; }
 `;
 

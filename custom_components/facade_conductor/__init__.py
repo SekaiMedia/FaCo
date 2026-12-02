@@ -19,7 +19,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
 from . import websocket
-from .conductor import Conductor
+from .conductor import Conductor, daylog_store
 from .const import DOMAIN
 from .entity import hub_fields
 
@@ -89,6 +89,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: FacadeConfigEntry) -> b
 async def async_remove_entry(hass: HomeAssistant, entry: FacadeConfigEntry) -> None:
     if PANEL_URL in hass.data.get(DATA_PANELS, {}):
         async_remove_panel(hass, PANEL_URL)
+    data = hass.data.get(DOMAIN, {})
+    # sonst erbte ein neu angelegter Eintrag den Merkzustand samt Tageslichtkurve des entfernten
+    data.pop("kept", None)
+    await daylog_store(hass, entry.entry_id).async_remove()
+    data.get("daylog_stores", {}).pop(entry.entry_id, None)
 
 
 async def _async_reload(hass: HomeAssistant, entry: FacadeConfigEntry) -> None:

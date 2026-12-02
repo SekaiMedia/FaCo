@@ -54,26 +54,27 @@ Eingriff im Betrieb lief, auch mit der neuen Home-Assistant-Version des Monats.
 
 ## Installation
 
-1. Dieses Repository in HACS beziehungsweise im Marketplace hinzufügen:
-   1. HACS öffnen, oben rechts auf die drei Punkte tippen und „Benutzerdefinierte Repositories“
-      wählen.
-   2. Bei „Repository“ diesen Link einfügen:
+Ab Home Assistant 2026.11 über den Marketplace:
 
-      ```
-      https://github.com/SekaiMedia/FaCo
-      ```
-
-   3. Bei „Typ“ die Kategorie „Integration“ wählen und auf „Hinzufügen“ tippen.
-2. Facade Conductor herunterladen:
-   1. In HACS nach „Facade Conductor“ suchen und öffnen.
-   2. Auf „Herunterladen“ tippen.
-3. Home Assistant neu starten.
-4. Einstellungen, Geräte und Dienste, Integration hinzufügen: Facade Conductor.
-5. Das Haus einrichten. Danach erscheint „Facade Conductor“ in der Seitenleiste: Dort zeigt die
+1. Einstellungen, Marketplace, oben rechts den Knopf zum Hinzufügen per Link wählen.
+2. Als GitHub-Link `SekaiMedia/FaCo` eintragen und hinzufügen. Ist GitHub noch nicht verbunden,
+   fragt der Marketplace danach. Die Verbindung liest nur Öffentliches.
+3. Facade Conductor öffnen und installieren. Danach öffnet sich die Einrichtung, sonst unter
+   Einstellungen, Geräte und Dienste, Integration hinzufügen: Facade Conductor.
+4. Das Haus einrichten. Danach erscheint „Facade Conductor“ in der Seitenleiste: Dort zeigt die
    Übersicht jeden Raum mit Position und Grund, unter „Räume“ werden Räume angelegt und eingestellt.
 
-Wer Betas vorab testen möchte: in HACS bei Facade Conductor „Beta-Versionen anzeigen“ einschalten,
-und unter Geräte und Dienste, HACS, Gerät Facade Conductor den Schalter „Vorabversion“ aktivieren.
+Neue Versionen findet der Marketplace bei solchen Repositories alle 48 Stunden.
+
+Bis Home Assistant 2026.10 mit HACS: oben rechts die drei Punkte, „Benutzerdefinierte Repositories“,
+den Link `https://github.com/SekaiMedia/FaCo` einfügen, als Typ „Integration“ wählen, Facade
+Conductor herunterladen, Home Assistant neu starten und die Integration hinzufügen.
+
+Wer Betas vorab testen möchte: ab Home Assistant 2026.12 im Marketplace Facade Conductor öffnen und
+„Vorabversionen einschließen“ bestätigen. Wer sie später wieder ausschließt, behält die installierte
+Beta, bis eine neuere stabile Version erscheint. In 2026.11 unter Geräte und Dienste, Marketplace,
+Gerät Facade Conductor die Entität „Vorabversion“ aktivieren und einschalten. Mit HACS bei Facade
+Conductor „Beta-Versionen anzeigen“ einschalten und am Gerät den Schalter „Vorabversion“ aktivieren.
 
 **Neu eingerichtet läuft alles im Probelauf.** Die Integration rechnet und zeigt je Raum
 „Grund“ und „Zielposition“, fährt aber nichts. So lässt sie sich neben bestehenden
@@ -118,22 +119,27 @@ gets ventilation advice, a mould risk and its next move, and automations call th
 
 **Installation:**
 
-1. Add this repository to HACS or the Marketplace:
-   1. Open HACS, tap the three dots in the top right corner and choose "Custom repositories".
-   2. Paste this link into "Repository":
+From Home Assistant 2026.11 through the Marketplace:
 
-      ```
-      https://github.com/SekaiMedia/FaCo
-      ```
+1. Go to Settings, Marketplace and select "Add from link" in the top right corner.
+2. Enter `SekaiMedia/FaCo` as "GitHub link" and select "Add". If GitHub is not connected yet, the
+   Marketplace asks you to connect it. The connection only reads public information.
+3. Open Facade Conductor and install it. The setup opens afterwards; otherwise add the integration
+   under Settings, Devices & services.
 
-   3. Choose "Integration" as "Type" and tap "Add".
-2. Search for Facade Conductor in HACS and tap "Download".
-3. Restart Home Assistant and add the Facade Conductor integration.
+The Marketplace checks repositories added this way for new versions every 48 hours. Up to Home
+Assistant 2026.10 with HACS: tap the three dots in the top right corner, choose "Custom
+repositories", paste `https://github.com/SekaiMedia/FaCo`, choose "Integration" as type, download
+Facade Conductor, restart Home Assistant and add the integration.
 
 Rooms are added and adjusted on the Facade Conductor page in
 the sidebar. New setups start in **dry run**: reasons and target positions
 are shown, nothing moves until you switch the operating mode to automatic. To test betas early,
-enable "Show beta versions" in HACS and the "Pre-release" switch on the Facade Conductor device.
+open Facade Conductor in the Marketplace from Home Assistant 2026.12 and confirm "Include
+pre-releases". If you exclude them again later, an installed beta stays until a newer stable version
+is out. In 2026.11, enable the "Pre-release" entity on the Facade Conductor device under Settings,
+Devices & services, Marketplace and turn it on. In HACS, enable "Show beta versions" and the
+"Pre-release" switch on the device.
 
 **Help:** please open an [issue](https://github.com/SekaiMedia/FaCo/issues).
 

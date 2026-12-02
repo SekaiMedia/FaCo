@@ -39,7 +39,8 @@ def _section_groups():
 def _node(names, call):
     """Die genannten Hilfsfunktionen aus panel.js in Node ausführen und das Ergebnis als JSON lesen."""
     source = "".join(re.search(rf"const {n} = .*?;\n(?=const |// |\n)", PANEL, re.S).group(0) for n in names)
-    out = subprocess.run(["node", "-e", source + f"console.log(JSON.stringify({call}));"], capture_output=True, text=True, check=True)
+    out = subprocess.run(["node", "-e", source + f"console.log(JSON.stringify({call}));"], capture_output=True,
+                         encoding="utf-8", check=True)
     return json.loads(out.stdout)
 
 
@@ -59,6 +60,13 @@ class Einstellungsseite(unittest.TestCase):
         self.assertEqual(_js_list("WINDOW_CLASSES"), _const("WINDOW_CLASSES"))
         self.assertEqual(_js_list("EVENTS"), _const("EVENTS"))
         self.assertTrue(set(_js_list("DOOR_CLASSES")) <= set(_const("WINDOW_CLASSES")))
+
+    def test_fensterregel_nennt_offen(self):
+        # hinter dem Zustand „Geschlossen“ las sich „zählt als gekippt“ wie eine Aussage über das geschlossene Fenster
+        self.assertTrue(STRINGS["de"]["counts_as"].startswith("offen "))
+        self.assertTrue(STRINGS["en"]["counts_as"].startswith("open "))
+        # Griff oder Kippsensor melden gekippt selbst, dort entfällt die Regel
+        self.assertRegex(PANEL, r'window_sensor\.startsWith\("binary_sensor\."\) && !r\.data\.window_tilt_sensor\s*\?\s*` · \$\{esc\(this\._t\("counts_as"')
 
     def test_gruppen_enthalten_jede_rubrik_einmal(self):
         groups = _section_groups()
@@ -93,6 +101,71 @@ class Einstellungsseite(unittest.TestCase):
         self.assertEqual(got, [c[2] for c in cases])
         got = _node(["RANK", "worst"], '[[], ["ok", "missing"], ["unknown", "down", "ok"], ["ok", "gone"]].map(worst)')
         self.assertEqual(got, ["ok", "missing", "down", "gone"])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js fehlt")
+    def test_tageslichtkurve(self):
+        now, keep = 200000, 86400
+        start = now - keep
+        # alle 60 s ein Punkt, ab 08:00 Fensterzeit hell bis 100 000 lx, dazwischen 20 Minuten Lücke (Neustart)
+        points = [[t, 100000 if 30000 < t - start < 50000 else 0, 100000 if 30000 < t - start < 50000 else 0]
+                  for t in range(start, now, 60) if not 60000 < t - start < 61200]
+        events = [[start - 5000, "night", "start"], [start + 20000, "dusk", "time"], [start + 30500, "day", "light"],
+                  [start + 50500, "dusk", "light"], [start + 70000, "night", "start"]]  # Neustart in der Nacht
+        points.insert(0, [start - 3600, 50000, 50000])  # zu alt: läge links neben der Achse
+        data = {"points": points, "events": events, "now": now, "keep": keep}
+        opts = ('{dark: 1500, bright: 3000, darkText: "D", brightText: "B", title: "T", '
+                'label: {day: "Tag", dusk: "Dämmerung", night: "Nacht"}, pos: {day: 100, dusk: 30, night: 0}, '
+                'time: (t) => String(t), hour: (t) => Math.floor(t / 3600) % 24}')
+        svg = _node(["DAY", "daylightSvg", "esc"], f"daylightSvg({json.dumps(data)}, {opts})")
+        marks = re.findall(r'<line class="mark (\w+)"', svg)
+        self.assertEqual(marks, ["time", "light", "light"])  # ein Start ist kein Wechsel, auch im Fenster nicht
+        self.assertIn(f">{start + 30500} Tag · 100 %<", svg)
+        # Hintergrund: Nacht vom Fensteranfang, Dämmerung, Dämmerung, Nacht; Tag bleibt frei
+        self.assertEqual(re.findall(r'<rect class="(night|dusk)"', svg), ["night", "dusk", "dusk", "night"])
+        y = {cls: float(re.search(rf'class="thr {cls}"[^>]*y1="([\d.]+)"', svg).group(1)) for cls in ("bright", "dark")}
+        self.assertLess(y["bright"], y["dark"])  # hell liegt höher
+        # logarithmisch: 100 000 lx oben, die Schwellen über der Mitte; linear läge 1500 lx fast am Boden (228)
+        self.assertIn(">100k<", svg)
+        self.assertLess(y["dark"], 228 - 0.5 * (228 - 56))
+        # Lücke: jede Linie beginnt zweimal neu; nichts links neben der Achse
+        for cls in ("raw", "mean"):
+            path = re.search(rf'class="{cls}" d="([^"]*)"', svg).group(1)
+            self.assertEqual(path.count("M"), 2, cls)
+            self.assertGreaterEqual(min(float(x) for x in re.findall(r"[ML]([\d.-]+) ", path)), 40, cls)
+
+    def test_tageslichtkurve_abruf_endet_mit_dem_panel(self):
+        # eine Antwort, die erst nach dem Schließen kommt, darf keinen neuen Minutenabruf anstoßen
+        body = re.search(r"\n  async _loadDay\(\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        self.assertRegex(body, r"if \(!box \|\| !this\.isConnected\) return;")
+        self.assertLess(body.index("isConnected"), body.index("setTimeout"))
+        # „jetzt“ nur mit einem Punkt aus den letzten 5 Minuten
+        self.assertIn("d.points.at(-1)?.[0] > d.now - 300", PANEL)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js fehlt")
+    def test_tageslichtkurve_beschriftung_eng(self):
+        now, keep = 200000, 86400
+        start = now - keep
+        opts = ('{dark: 1500, bright: 3000, darkText: "D", brightText: "B", title: "T", '
+                'label: {day: "Tag", dusk: "Dämmerung", night: "Nacht"}, pos: {day: 100, dusk: 30, night: 0}, '
+                'time: (t) => "12:34", hour: () => 1, width: WIDTH}')
+        # dicht: vier Wechsel in 75 Minuten, alle nach rechts beschriftet, brauchen vier Reihen; locker: weit auseinander
+        dense = [start + 40000 + k * 1500 for k in range(4)]
+        loose = [start + t for t in (8000, 28000, 48000, 84000)]  # der letzte kurz vor jetzt: nach links beschriften
+        for name, times, width, long in (("dicht", dense, 2000, False), ("locker", loose, 720, True)):
+            events = [[start - 10, "night", "start"]] + [[t, p, "light"] for t, p in zip(times, ("dusk", "day", "dusk", "day"))]
+            data = {"points": [[start, 5, 5]], "events": events, "now": now, "keep": keep}
+            with self.subTest(name=name):
+                svg = _node(["DAY", "daylightSvg", "esc"], f"daylightSvg({json.dumps(data)}, {opts.replace('WIDTH', str(width))})")
+                labels = re.findall(r'<text class="label" x="([\d.]+)" y="(\d+)" text-anchor="(\w+)">([^<]*)<', svg)
+                self.assertEqual(len(labels), 4)
+                self.assertEqual(all("Dämmerung" in t or "Tag" in t for *_, t in labels), long)
+                # geschätzte Breite wie im Panel: keine zwei Beschriftungen derselben Reihe überdecken sich
+                spans = [(y, float(x) - (len(t) * 6 if a == "end" else 0), float(x) + (0 if a == "end" else len(t) * 6))
+                         for x, y, a, t in labels]
+                for i, (y1, a1, b1) in enumerate(spans):
+                    self.assertTrue(0 <= a1 and b1 <= width, labels[i])
+                    for y2, a2, b2 in spans[i + 1:]:
+                        self.assertFalse(y1 == y2 and a1 < b2 and a2 < b1, labels)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js fehlt")
     def test_schimmel_schlechtester_raum(self):

@@ -19,6 +19,7 @@ from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_interval,
 )
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -87,6 +88,7 @@ from .const import (
 from .engine import (
     DIRECTIONS,
     CommandLog,
+    DayLog,
     Decision,
     House,
     LuxFilter,
@@ -139,10 +141,22 @@ SUN = "sun.sun"
 # Speichern im Panel lädt die Integration neu. Was der Takt sich gemerkt hat, soll das überstehen:
 # sonst endet der Handbetrieb, ein gefrorener Rollladen fährt, ein geweckter Raum schließt wieder.
 KEEP_HOUSE = ("phase", "_phase_changed", "frost", "_last_rain", "_last_heavy", "wind", "_last_strong",
-              "_away_since", "_log", "_tilt_sent", "_armed", "external_alarm")
+              "_away_since", "_log", "_tilt_sent", "_armed", "external_alarm", "daylog")
 KEEP_ROOM = ("manual", "manual_hold", "last_auto_move", "woken_until", "rain_warned", "vacation_phase", "warm",
              "last_asleep", "situation", "held", "window_since", "hinted", "humid_since", "mold_high",
              "mold_day")
+def daylog_store(hass: HomeAssistant, entry_id: str) -> Store:
+    """Ablage der Tageslichtkurve: übersteht einen Neustart, auch wenn der Recorder den Sensor nicht aufzeichnet.
+
+    Eine Instanz je Eintrag über alle Neuladen hinweg: Löschen beim Entfernen erreicht so auch ein noch
+    ausstehendes Schreiben, das sonst die Datei gleich wieder anlegte.
+    """
+    stores = hass.data.setdefault(DOMAIN, {}).setdefault("daylog_stores", {})
+    if entry_id not in stores:
+        stores[entry_id] = Store(hass, 1, f"{DOMAIN}.daylight.{entry_id}")
+    return stores[entry_id]
+
+
 HUMID_ABOVE = 65
 HUMID_AFTER = 7200
 MOLD_AFTER = 6 * 3600
@@ -219,6 +233,8 @@ class Conductor:
         self._defaults = {**DEFAULT_POSITIONS, **house.get(CONF_POSITIONS, {})}
         self._night = (_hours(house[CONF_NIGHT_START]), _hours(house[CONF_NIGHT_END]))
         self._lux = LuxFilter(house[CONF_LUX_DARK], house[CONF_LUX_BRIGHT])
+        self.daylog = DayLog()
+        self._daylog_store = daylog_store(hass, entry.entry_id)
         self.frost = False
         # shortcut: Regen nur seit dem Start gemerkt; nach einem Neustart greift Frostschutz erst beim nächsten Regen
         self._last_rain: float | None = None
@@ -305,6 +321,12 @@ class Conductor:
     # Lebenszyklus
 
     async def async_start(self) -> None:
+        # nur einmal von der Platte: ein Neuladen bringt das Protokoll im Speicher mit, samt diesem Merker.
+        # Ein Neuladen noch vor dem Start reicht ein ungeladenes weiter, dann lädt der Nachfolger.
+        if not self.daylog.loaded:
+            if data := await self._daylog_store.async_load():
+                self.daylog.load(data, dt_util.utcnow().timestamp())
+            self.daylog.loaded = True
         # Personen zählen für „jemand zu Hause“ bei der Sicherheit
         watched = [SUN, *(t["entity"] for t in self.safety), *(self.leave.persons if self.safety else [])]
         weather = (CONF_LUX_SENSOR, CONF_OUTDOOR_TEMP, CONF_RAIN_SENSOR, CONF_WIND_DIRECTION, CONF_WIND_SPEED, CONF_WIND_GUST)
@@ -507,11 +529,21 @@ class Conductor:
         if lux := self.house.get(CONF_LUX_SENSOR):
             state = self.hass.states.get(lux)
             try:
-                return self._lux.update(float(state.state), time.monotonic())
+                value = float(state.state)
+                dark = self._lux.update(value, time.monotonic())
             except (AttributeError, ValueError):
                 pass  # Sensor fehlt: Sonnenstand nehmen
+            else:
+                self.daylog.add(dt_util.utcnow().timestamp(), value, self._lux.mean)
+                self._save_daylog()
+                return dark
         sun = self.hass.states.get(SUN)
         return sun is not None and sun.state == "below_horizon"
+
+    def _save_daylog(self) -> None:
+        # höchstens alle 10 Minuten sofort schreiben; ein sauberes Beenden schreibt Home Assistant ohnehin
+        if self.daylog.loaded and self.daylog.save_due(dt_util.utcnow().timestamp()):
+            self._daylog_store.async_delay_save(self.daylog.dump)
 
     def _window(self, room: Room) -> Window:
         tilt = self._value(room.tilt_sensor) if room.tilt_sensor else None
@@ -608,6 +640,10 @@ class Conductor:
         dark = self._dark()
         phase = phase_for(hour, *self._night, dark=dark)
         if phase != self.phase:
+            # für die Kurve: Nacht kommt und geht nach Uhrzeit, Tag und Dämmerung nach Licht
+            cause = "start" if self.phase is None else "time" if Phase.NIGHT in (phase, self.phase) else "light"
+            self.daylog.phase(now.timestamp(), phase.value, cause)
+            self._save_daylog()
             # neue Tagesphase beendet den Handbetrieb
             for room in self.rooms:
                 room.manual = None

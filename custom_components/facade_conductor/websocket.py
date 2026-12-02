@@ -18,6 +18,7 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import floor_registry as fr
+from homeassistant.util import dt as dt_util
 
 from .config_flow import _area_entities
 from .const import (
@@ -175,6 +176,7 @@ HOUSE_KEYS = [k.schema for k in HOUSE_CHANGES.schema if k.schema != CONF_POSITIO
 def async_register(hass: HomeAssistant) -> None:
     for command in (
         ws_info,
+        ws_daylight,
         ws_house_update,
         ws_leave_test,
         ws_room_add,
@@ -254,6 +256,18 @@ def ws_info(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
             ],
         },
     )
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/daylight"})
+@websocket_api.require_admin
+@callback
+def ws_daylight(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Tageslicht der letzten 24 Stunden, getrennt von info: 1440 Punkte gehören nicht in jedes Nachladen."""
+    if (entry := _entry(hass, connection, msg)) is None:
+        return
+    conductor = entry.runtime_data
+    now = dt_util.utcnow().timestamp()
+    connection.send_result(msg["id"], {**conductor.daylog.dump(now), "now": now, "keep": conductor.daylog.keep})
 
 
 def _voice(hass: HomeAssistant, entry: ConfigEntry) -> list[dict[str, Any]]:

@@ -14,6 +14,7 @@ import hashlib
 import math
 from dataclasses import dataclass, field
 from enum import Enum, IntEnum
+from typing import Any
 
 
 class Phase(str, Enum):
@@ -661,13 +662,14 @@ class LuxFilter:
     def __init__(self, low: float, high: float, window: float = 600, hold: float = 300) -> None:
         self.low, self.high, self.window, self.hold = low, high, window, hold
         self.dark: bool | None = None
+        self.mean: float | None = None  # zuletzt gerechnetes Mittel, für die Kurve im Panel
         self._samples: list[tuple[float, float]] = []
         self._since: float | None = None
 
     def update(self, value: float, now: float) -> bool:
         self._samples = [(t, v) for t, v in self._samples if now - t < self.window] + [(now, value)]
         values = [v for _, v in self._samples]
-        mean = sum(values) / len(values)
+        mean = self.mean = sum(values) / len(values)
         if self.dark is None:
             # nach dem Start gleich richtig liegen, nicht erst nach der Wartezeit
             self.dark = value < (self.low + self.high) / 2
@@ -682,3 +684,62 @@ class LuxFilter:
         if now - self._since >= hold:
             self.dark, self._since = wants, None
         return self.dark
+
+
+class DayLog:
+    """Tageslicht der letzten 24 Stunden für die Kurve im Panel: ein Punkt je Minute und jeder Phasenwechsel.
+
+    Zeiten in Sekunden seit 1970, damit sie einen Neustart überstehen. Vom ältesten Wechsel vor dem
+    Fenster bleibt einer, sonst wüsste die Kurve nicht, in welcher Phase sie beginnt.
+    """
+
+    def __init__(self, keep: float = 86400, step: float = 60, save_every: float = 600) -> None:
+        self.keep, self.step, self.save_every = keep, step, save_every
+        self.points: list[list[float]] = []  # [Minute, Messwert, Mittel]
+        self.events: list[list[Any]] = []  # [Zeit, Phase, Ursache: „light“, „time“ oder „start“]
+        self.loaded = False  # von der Platte geholt; ein Neuladen gibt das weiter
+        self._saved: float | None = None
+
+    def save_due(self, now: float) -> bool:
+        """Höchstens alle 10 Minuten speichern. Gedrosselt, nicht verschoben: ein Speichern, das bei jedem
+        neuen Punkt wieder nach hinten rückt, käme bei einem Sensor im Minutentakt nie."""
+        if self._saved is not None and now - self._saved < self.save_every:
+            return False
+        self._saved = now
+        return True
+
+    def add(self, now: float, value: float, mean: float) -> bool:
+        """Messwert ablegen, je Minute zählt der letzte. True, wenn eine neue Minute begann."""
+        slot = now - now % self.step
+        new = not self.points or self.points[-1][0] != slot
+        point = [slot, round(value, 1), round(mean, 1)]
+        if new:
+            self.points.append(point)
+        else:
+            self.points[-1] = point
+        self._prune(now)
+        return new
+
+    def phase(self, now: float, phase: str, cause: str) -> None:
+        if self.events and self.events[-1][1] == phase:
+            return
+        self.events.append([now, phase, cause])
+        self._prune(now)
+
+    def _prune(self, now: float) -> None:
+        cut = now - self.keep
+        while self.points and self.points[0][0] < cut:
+            self.points.pop(0)
+        while len(self.events) > 1 and self.events[1][0] < cut:
+            self.events.pop(0)
+
+    def dump(self, now: float | None = None) -> dict[str, Any]:
+        """Mit now erst Veraltetes abschneiden: meldet der Sensor nicht mehr, kommt kein add, das es täte."""
+        if now is not None:
+            self._prune(now)
+        return {"points": self.points, "events": self.events}
+
+    def load(self, data: dict[str, Any], now: float) -> None:
+        self.points = [list(p) for p in data.get("points", [])]
+        self.events = [list(e) for e in data.get("events", [])]
+        self._prune(now)
