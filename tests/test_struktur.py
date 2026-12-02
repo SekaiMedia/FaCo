@@ -27,6 +27,20 @@ class Struktur(unittest.TestCase):
                             seen_default = name
 
 
+    def test_kein_deviceinfo_entpacken(self):
+        # **device_info ist seit Home Assistant 2026.12 abgekündigt und bricht in 2027.12
+        for path in BASE.glob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            unpacked = [
+                ast.unparse(k.value)
+                for n in ast.walk(tree)
+                if isinstance(n, ast.Call)
+                for k in n.keywords
+                if k.arg is None and isinstance(k.value, ast.Call) and getattr(k.value.func, "id", "") in ("hub_device", "DeviceInfo")
+            ]
+            with self.subTest(file=path.name):
+                self.assertEqual(unpacked, [])
+
     def test_kein_via_device(self):
         # via_device ist seit Home Assistant 2026.8 abgekündigt und bricht in 2027.8; via_device_id ersetzt es
         for path in BASE.glob("*.py"):

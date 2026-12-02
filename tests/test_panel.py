@@ -31,6 +31,18 @@ def _js_list(name):
     return re.findall(r'"(\w+)"', match.group(1))
 
 
+def _section_groups():
+    block = re.search(r"const SECTION_GROUPS = \{(.*?)\};", PANEL, re.S).group(1)
+    return {g: re.findall(r'"(\w+)"', ids) for g, ids in re.findall(r"(\w+): \[(.*?)\]", block)}
+
+
+def _node(names, call):
+    """Die genannten Hilfsfunktionen aus panel.js in Node ausführen und das Ergebnis als JSON lesen."""
+    source = "".join(re.search(rf"const {n} = .*?;\n(?=const |// |\n)", PANEL, re.S).group(0) for n in names)
+    out = subprocess.run(["node", "-e", source + f"console.log(JSON.stringify({call}));"], capture_output=True, text=True, check=True)
+    return json.loads(out.stdout)
+
+
 class Einstellungsseite(unittest.TestCase):
     def test_gleiche_schluessel(self):
         self.assertEqual(set(STRINGS["de"]), set(STRINGS["en"]))
@@ -47,6 +59,51 @@ class Einstellungsseite(unittest.TestCase):
         self.assertEqual(_js_list("WINDOW_CLASSES"), _const("WINDOW_CLASSES"))
         self.assertEqual(_js_list("EVENTS"), _const("EVENTS"))
         self.assertTrue(set(_js_list("DOOR_CLASSES")) <= set(_const("WINDOW_CLASSES")))
+
+    def test_gruppen_enthalten_jede_rubrik_einmal(self):
+        groups = _section_groups()
+        self.assertGreaterEqual(len(groups), 3)
+        self.assertEqual([s for ids in groups.values() for s in ids], _js_list("SECTIONS"))
+
+    def test_quellen_zeigen_auf_rubriken_und_abschnitte(self):
+        house = re.findall(r'\["\w+", "(\w+)", "(\w+)"\]', re.search(r"const HOUSE_SOURCES = \[(.*?)\];", PANEL, re.S).group(1))
+        room = re.findall(r'\["\w+", "(\w+)", "(\w+)"\]', re.search(r"const ROOM_SOURCES = \[(.*?)\];", PANEL, re.S).group(1))
+        self.assertGreater(len(house), 5)
+        self.assertGreater(len(room), 5)
+        for label, section in house:
+            with self.subTest(label=label):
+                self.assertIn(section, _js_list("SECTIONS"))
+                self.assertIn(label, STRINGS["de"])
+        for label, part in room:
+            with self.subTest(label=label):
+                self.assertIn(part, _js_list("ROOM_PARTS"))
+                self.assertIn(label, STRINGS["de"])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js fehlt")
+    def test_zustand_einer_quelle(self):
+        cases = [
+            ("sensor.a", None, "gone"),
+            ("sensor.a", {"state": "unavailable"}, "down"),
+            ("binary_sensor.a", {"state": "unknown"}, "unknown"),
+            ("cover.a", {"state": "unknown"}, "unknown"),
+            ("sensor.a", {"state": "unknown"}, "ok"),  # Weckzeit ohne Wecker
+            ("binary_sensor.a", {"state": "off"}, "ok"),
+        ]
+        got = _node(["sourceState"], f"{json.dumps([c[:2] for c in cases])}.map(([id, s]) => sourceState(id, s))")
+        self.assertEqual(got, [c[2] for c in cases])
+        got = _node(["RANK", "worst"], '[[], ["ok", "missing"], ["unknown", "down", "ok"], ["ok", "gone"]].map(worst)')
+        self.assertEqual(got, ["ok", "missing", "down", "gone"])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js fehlt")
+    def test_schimmel_schlechtester_raum(self):
+        rooms = [
+            {"name": "A", "mold": "medium", "humidity_spot": 72},
+            {"name": "B", "mold": "high", "humidity_spot": 81},
+            {"name": "C", "mold": "high", "humidity_spot": 86},
+            {"name": "D", "mold": None, "humidity_spot": None},
+        ]
+        call = f"[{json.dumps(rooms)}, {json.dumps(rooms[:1] + rooms[3:])}, {json.dumps(rooms[3:])}].map((r) => worstMold(r)?.name ?? null)"
+        self.assertEqual(_node(["MOLD_RANK", "worstMold"], call), ["C", "A", None])
 
     def test_jeder_reiter_hat_seite(self):
         for tab in _js_list("TABS"):
@@ -127,6 +184,10 @@ class Einstellungsseite(unittest.TestCase):
         used |= {f"alias_{g}" for g in _js_list("GROUPS")}
         used |= {f"msg_{e}{x}" for e in _js_list("EVENTS") for x in ("", "_long")}
         used |= {f"rain_{x}" for x in _const("RAIN_LEVEL_OPTIONS")}
+        used |= {f"grp_{g}" for g in _section_groups()}
+        used |= {f"part_{p}" for p in _js_list("ROOM_PARTS")}
+        used |= {f"src_{s}" for s in ("unknown", "down", "gone", "missing")}
+        used |= {f"mold_{m}" for m in ("low", "medium", "high")}
         self.assertGreater(len(used), 40)
         for lang in ("de", "en"):
             with self.subTest(lang=lang):

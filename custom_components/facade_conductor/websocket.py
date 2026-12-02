@@ -226,6 +226,10 @@ def ws_info(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
                 "target": decision.position if decision else None,
                 "reason": decision.reason.value if decision else None,
                 "situation": room.situation if room else None,
+                # Raumklima für den Schimmel-Chip der Übersicht; None, solange Messwerte fehlen
+                "mold": room.mold if room else None,
+                "humidity_spot": round(room.humidity_spot) if room and room.humidity_spot is not None else None,
+                "advice": room.advice if room else None,
                 "reason_entity": ent_reg.async_get_entity_id("sensor", DOMAIN, f"{sub.subentry_id}_reason"),
                 "manual_entity": ent_reg.async_get_entity_id("switch", DOMAIN, f"{sub.subentry_id}_manual"),
             }

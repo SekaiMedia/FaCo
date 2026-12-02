@@ -20,14 +20,22 @@ def remove_stale(hass: HomeAssistant, entry_id: str, domain: str, entities: list
             ent_reg.async_remove(old.entity_id)
 
 
+def hub_fields(entry_id: str) -> dict:
+    """Das Hausgerät „Facade Conductor“, an dem Betriebsart, Urlaub und die Hausgruppen hängen.
+
+    Ein einfaches dict für async_get_or_create: ein DeviceInfo mit ** zu entpacken ist seit
+    Home Assistant 2026.12 abgekündigt und bricht in 2027.12.
+    """
+    return {
+        "identifiers": {(DOMAIN, entry_id)},
+        "name": "Facade Conductor",
+        "manufacturer": "SekaiMedia",
+        "entry_type": DeviceEntryType.SERVICE,
+    }
+
+
 def hub_device(entry_id: str) -> DeviceInfo:
-    """Das Hausgerät „Facade Conductor“, an dem Betriebsart, Urlaub und die Hausgruppen hängen."""
-    return DeviceInfo(
-        identifiers={(DOMAIN, entry_id)},
-        name="Facade Conductor",
-        manufacturer="SekaiMedia",
-        entry_type=DeviceEntryType.SERVICE,
-    )
+    return DeviceInfo(**hub_fields(entry_id))
 
 
 class RoomEntity(Entity):

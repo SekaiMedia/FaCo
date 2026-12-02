@@ -21,7 +21,7 @@ from homeassistant.loader import async_get_integration
 from . import websocket
 from .conductor import Conductor
 from .const import DOMAIN
-from .entity import hub_device
+from .entity import hub_fields
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.COVER, Platform.SELECT, Platform.SENSOR, Platform.SWITCH]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -54,7 +54,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FacadeConfigEntry) -> bo
     conductor = Conductor(hass, entry)
     entry.runtime_data = conductor
     # das Hausgerät zuerst anlegen: die Raumgeräte verweisen über seine id darauf (via_device_id)
-    hub = dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id, **hub_device(entry.entry_id))
+    hub = dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id, **hub_fields(entry.entry_id))
     conductor.hub_id = hub.id
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
