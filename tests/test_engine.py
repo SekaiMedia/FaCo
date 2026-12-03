@@ -33,6 +33,9 @@ from facade_engine import (  # noqa: E402
     ventilation,
     window_hint,
     window_state,
+    heating_paused,
+    open_since_step,
+    window_holding,
     stand_still,
     tilt_due,
     to_kmh,
@@ -268,6 +271,34 @@ class Werkzeuge(unittest.TestCase):
         copy.load(log.dump(), 3 * 86400)  # zwei Tage aus: Punkte weg, Anfangsphase bleibt
         self.assertEqual(copy.points, [])
         self.assertEqual(copy.events, [[100, "night", "start"]])
+
+    def test_heizung_pausieren(self):
+        W = Window
+        self.assertFalse(heating_paused(W.CLOSED, None, 1000))
+        self.assertFalse(heating_paused(W.TILTED, 1000, 1119))  # kurz gekippt: weiterheizen
+        self.assertTrue(heating_paused(W.TILTED, 1000, 1120))
+        self.assertTrue(heating_paused(W.OPEN, 1000, 5000))
+        # nach dem Schließen sofort aus, auch wenn die Zeit von vorhin noch dasteht
+        self.assertFalse(heating_paused(W.CLOSED, 1000, 5000))
+        self.assertFalse(heating_paused(W.OPEN, None, 5000))
+
+    def test_fenster_aussetzer_ist_kein_schliessen(self):
+        # Kontakt offen ab 0, Funkaussetzer von 60 bis 90 s (Zustand gilt als zu), dann wieder offen
+        W, since, unsure = Window, None, None
+        trace = []
+        for now, window, bad in ((0, W.OPEN, False), (60, W.CLOSED, True), (90, W.OPEN, False), (130, W.OPEN, False)):
+            unsure = (unsure or now) if bad else None
+            holding = window_holding(unsure, now)
+            since = open_since_step(window, since, now, holding)
+            trace.append((since, heating_paused(window, since, now)))
+        self.assertEqual([s for s, _ in trace], [0, 0, 0, 0])  # die 2 Minuten laufen weiter
+        self.assertTrue(trace[-1][1])
+        # wirklich geschlossen: sofort vorbei
+        self.assertIsNone(open_since_step(W.CLOSED, 0, 200, False))
+        # meldet der Kontakt länger als 10 Minuten nichts, gilt er als zu: keine Heizpause für immer
+        self.assertTrue(window_holding(100, 699))
+        self.assertFalse(window_holding(100, 700))
+        self.assertIsNone(open_since_step(W.CLOSED, 0, 700, window_holding(100, 700)))
 
     def test_tagesprotokoll_speichern_gedrosselt(self):
         # gedrosselt, nicht verschoben: auch bei einem Punkt je Minute kommt alle 10 Minuten ein Schreiben

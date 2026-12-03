@@ -213,6 +213,19 @@
     "binary_sensor": {
       "asleep": {
         "name": "Sleep"
+      },
+      "heating_pause": {
+        "name": "Pause heating",
+        "state_attributes": {
+          "window": {
+            "name": "Window",
+            "state": {
+              "closed": "closed",
+              "tilted": "tilted",
+              "open": "open"
+            }
+          }
+        }
       }
     },
     "cover": {

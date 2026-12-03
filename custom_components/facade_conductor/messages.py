@@ -111,6 +111,15 @@ class Messages:
                 ir.async_delete_issue(self.hass, DOMAIN, issue_id)
         self._unsub = self.hass.bus.async_listen("mobile_app_notification_action", self._on_action)
 
+    @property
+    def unreachable(self) -> list[str]:
+        """Rollläden, die seit 15 Minuten nicht erreichbar sind und bei den Reparaturen stehen.
+
+        Nur die, die es gerade noch sind: bei ausgeschalteter Betriebsart läuft die Prüfung nicht, und ein
+        zurückgekehrter Rollladen stünde sonst weiter in der Fehlerbox.
+        """
+        return sorted(c for c in self._sent if (s := self.hass.states.get(c)) is None or s.state == STATE_UNAVAILABLE)
+
     def kept(self) -> tuple[dict[str, float], set[str], dict[str, date]]:
         return self._down, self._sent, self._muted
 

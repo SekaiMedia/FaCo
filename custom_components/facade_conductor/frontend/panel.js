@@ -16,7 +16,10 @@ const SECTION_GROUPS = {
   system: ["behavior", "about"],
 };
 // Abschnitte der Raumseite
-const ROOM_PARTS = ["covers", "window", "situations", "sun", "climate", "sleep", "more"];
+const ROOM_PARTS = ["overview", "covers", "window", "situations", "sun", "climate", "sleep", "more"];
+// Strichsymbole für die Knöpfe einer Zeile in der Raumübersicht
+const ICON_COPY = '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>';
+const ICON_TUNE = '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>';
 // gewählte Entitäten: Schlüssel, Text und wo man sie einstellt
 const HOUSE_SOURCES = [
   ["weather", "weather_entity", "heat"],
@@ -267,6 +270,16 @@ class FacadeConductorPanel extends HTMLElement {
     return text.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? `{${k}}`);
   }
 
+  // Lange Erklärung hinter einem „?“: klappt beim Antippen auf und bleibt über das Neuzeichnen offen.
+  // Kurze Warnungen, die gerade gelten (class="hint"), bleiben sichtbar.
+  _hint(key) {
+    const id = `hint-${key}`;
+    return `<details class="qhelp" data-section="${id}" ${this._open.has(id) ? "open" : ""}>
+      <summary><span class="q" aria-hidden="true">?</span>${esc(this._t("explain"))}</summary>
+      <p class="muted">${esc(this._t(key))}</p>
+    </details>`;
+  }
+
   // Satz mit Eingabefeldern an den Platzhaltern, etwa „Abends auf {pos} %“
   _sentence(key, parts) {
     return esc(this._t(key)).replace(/\{(\w+)\}/g, (_, k) => parts[k] ?? "");
@@ -498,7 +511,7 @@ class FacadeConductorPanel extends HTMLElement {
       `<p class="sentence">${this._sentence("schedule_morning", { time: time("night_end"), pos: this._housePos("day") })}</p>
        <p class="sentence">${this._sentence("schedule_evening", { pos: this._housePos("dusk") })}</p>
        <p class="sentence">${this._sentence("schedule_night", { time: time("night_start"), pos: this._housePos("night") })}</p>
-       <p class="muted">${esc(this._t("schedule_hint"))}</p>`,
+       ${this._hint("schedule_hint")}`,
     ];
   }
 
@@ -520,10 +533,10 @@ class FacadeConductorPanel extends HTMLElement {
       this._t("sum_windows", { tilted: info.positions.tilted, open: info.positions.open }),
       `<p class="sentence">${this._sentence("windows_tilted", { pos: this._housePos("tilted") })}</p>
        <p class="sentence">${this._sentence("windows_open", { pos: this._housePos("open") })}</p>
-       <p class="muted">${esc(this._t("windows_open_hint"))}</p>
+       ${this._hint("windows_open_hint")}
        <h3>${esc(this._t("windows_list"))}</h3>
        ${rows || `<p class="muted">${esc(this._t("no_contact"))}</p>`}
-       <p class="muted">${esc(this._t("windows_room_hint"))}</p>`,
+       ${this._hint("windows_room_hint")}`,
     ];
   }
 
@@ -546,9 +559,9 @@ class FacadeConductorPanel extends HTMLElement {
     return [
       h.leave_enabled ? this._t("sum_leave", { contacts: chosen.size, persons: household }) : this._t("off"),
       `<label class="switch"><input type="checkbox" id="l-enabled" ${h.leave_enabled ? "checked" : ""}> ${esc(this._t("leave_enabled"))}</label>
-       <p class="muted">${esc(this._t("leave_hint"))}</p>
+       ${this._hint("leave_hint")}
        <h3>${esc(this._t("leave_contacts"))}</h3>
-       <p class="muted">${esc(this._t("leave_contacts_hint"))}</p>
+       ${this._hint("leave_contacts_hint")}
        <div class="checks">
          ${contacts
            .map(
@@ -576,7 +589,7 @@ class FacadeConductorPanel extends HTMLElement {
     const pos = (v) => (v == null ? this._t("nothing") : `${v} %`);
     return [
       triggers.length ? this._t("sum_safety", { n: triggers.length }) : this._t("no_triggers"),
-      `<p class="muted">${esc(this._t("safety_hint"))}</p>
+      `${this._hint("safety_hint")}
        ${triggers
          .map(
            (t, i) => `<div class="row">
@@ -622,7 +635,7 @@ class FacadeConductorPanel extends HTMLElement {
            ${this._combo("h-alarm_panel", "house", "alarm_panel", this._all.filter((id) => id.startsWith("alarm_control_panel.")), h.alarm_panel)}</label>
          <label class="field">${esc(this._t("cold_below"))} ${this._houseInput("cold_below", 'type="number" min="0" max="25" step="1"')}</label>
        </div>
-       <p class="muted">${esc(this._t("messages_hint"))}</p>`,
+       ${this._hint("messages_hint")}`,
     ];
   }
 
@@ -651,10 +664,10 @@ class FacadeConductorPanel extends HTMLElement {
       .join("");
     return [
       on.length ? on.join(" · ") : this._t("off"),
-      `<p class="muted">${esc(this._t("groups_hint"))}</p>
+      `${this._hint("groups_hint")}
        <div class="row start">${GROUPS.map((g) => `<label class="switch"><input type="checkbox" data-group-level value="${g}" ${levels.has(g) ? "checked" : ""}> ${esc(this._t(`group_${g}`))}</label>`).join("")}</div>
        <h3>${esc(this._t("aliases"))}</h3>
-       <p class="muted">${esc(this._t("aliases_hint"))}</p>
+       ${this._hint("aliases_hint")}
        ${rows || `<p class="muted">${esc(this._t("no_groups"))}</p>`}`,
     ];
   }
@@ -672,7 +685,7 @@ class FacadeConductorPanel extends HTMLElement {
          <label class="field">${esc(this._t("hot_temperature"))} ${this._houseInput("hot_temperature", 'type="number" min="10" max="40" step="0.5"')}</label>
          <label class="field">${esc(this._t("pos_shade"))} ${this._housePos("shade")}</label>
        </div>
-       <p class="muted">${esc(this._t("heat_hint"))}</p>`,
+       ${this._hint("heat_hint")}`,
     ];
   }
 
@@ -690,7 +703,7 @@ class FacadeConductorPanel extends HTMLElement {
          <label class="field">${esc(this._t("lux_dark"))} ${luxInput("lux_dark")}</label>
          <label class="field">${esc(this._t("lux_bright"))} ${luxInput("lux_bright")}</label>
        </div>
-       <p class="muted">${esc(this._t("daylight_hint"))}</p>
+       ${this._hint("daylight_hint")}
        ${h.lux_sensor ? `<div class="daychart" id="daychart">${this._dayChart()}</div>` : ""}`,
     ];
   }
@@ -777,7 +790,7 @@ class FacadeConductorPanel extends HTMLElement {
          ${this._combo("h-outdoor_humidity", "house", "outdoor_humidity", sensors(["humidity"]), h.outdoor_humidity)}</label>
        <label class="field">${esc(this._t("rain_sensor"))}
          ${this._combo("h-rain_sensor", "house", "rain_sensor", rain, h.rain_sensor)}</label>
-       <p class="muted">${esc(this._t("frost_hint"))}</p>
+       ${this._hint("frost_hint")}
        <h3>${esc(this._t("rain_protection"))}</h3>
        <label class="field">${esc(this._t("rain_level"))}
          <select data-house="rain_level">${["light", "moderate", "heavy"]
@@ -788,7 +801,7 @@ class FacadeConductorPanel extends HTMLElement {
        <label class="field">${esc(this._t("wind_speed"))}
          ${this._combo("h-wind_speed", "house", "wind_speed", sensors(["wind_speed"]), h.wind_speed)}</label>
        <p class="sentence">${this._sentence("rain_gap", { pos: this._housePos("rain") })}</p>
-       <p class="muted">${esc(this._t("rain_hint"))}</p>
+       ${this._hint("rain_hint")}
        <h3>${esc(this._t("blinds"))}</h3>
        <label class="field">${esc(this._t("wind_gust"))}
          ${this._combo("h-wind_gust", "house", "wind_gust", sensors(["wind_speed"]), h.wind_gust)}</label>
@@ -796,7 +809,7 @@ class FacadeConductorPanel extends HTMLElement {
          <label class="field">${esc(this._t("wind_limit"))} ${this._houseInput("wind_limit", 'type="number" min="10" max="150" step="1"')}</label>
          <label class="field">${esc(this._t("slat_tilt"))} ${this._houseInput("slat_tilt", 'type="number" min="0" max="100" step="1"')}</label>
        </div>
-       <p class="muted">${esc(this._t("blinds_hint"))}</p>`,
+       ${this._hint("blinds_hint")}`,
     ];
   }
 
@@ -806,7 +819,7 @@ class FacadeConductorPanel extends HTMLElement {
       info.vacation ? this._t("vacation_now") : after ? this._t("vacation_auto", { h: after }) : this._t("off"),
       `${info.vacation_entity ? `<label class="switch"><input type="checkbox" data-vacation ${this._hass.states[info.vacation_entity]?.state === "on" ? "checked" : ""}> ${esc(this._t("vacation_switch"))}</label>` : ""}
        <label class="field">${esc(this._t("vacation_after"))} ${this._houseInput("vacation_after", 'type="number" min="0" max="240" step="1"')}</label>
-       <p class="muted">${esc(this._t("vacation_hint"))}</p>`,
+       ${this._hint("vacation_hint")}`,
     ];
   }
 
@@ -815,7 +828,7 @@ class FacadeConductorPanel extends HTMLElement {
       this._t("sum_behavior", { m: info.house.rest_minutes }),
       `<label class="field">${esc(this._t("rest_minutes"))}
          ${this._houseInput("rest_minutes", 'type="number" min="0" max="240" step="1"')}</label>
-       <p class="muted">${esc(this._t("behavior_hint"))}</p>`,
+       ${this._hint("behavior_hint")}`,
     ];
   }
 
@@ -852,7 +865,8 @@ class FacadeConductorPanel extends HTMLElement {
     const rooms = info.rooms.filter((r) => r.data.humidity_sensor);
     const names = (list) => list.map((r) => r.name).join(", ");
     const out = [];
-    const need = (label, what, list, go) => list.length && out.push({ label: this._t(label), where: this._t(what, { rooms: names(list) }), go, state: "missing" });
+    const need = (label, what, list, go) =>
+      list.length && out.push({ label: this._t(label), where: this._t(what, { rooms: names(list) }), go, state: "missing", rooms: list.map((r) => r.id) });
     if (!info.house.outdoor_temp) need("outdoor_temp", "needed_for_mold", rooms, { section: "weather" });
     if (!info.house.outdoor_humidity) need("outdoor_humidity", "needed_for_airing", rooms, { section: "weather" });
     for (const r of rooms.filter((x) => !x.data.cooling_sensor)) need("cooling_sensor", "needed_for_mold", [r], { room: r.id, part: "climate" });
@@ -901,8 +915,6 @@ class FacadeConductorPanel extends HTMLElement {
       const unit = weather.attributes.temperature_unit || "°C";
       chip("", "mdi:thermometer", this._t("chip_outside", { t: `${weather.attributes.temperature} ${unit}`, limit: h.hot_temperature }), { section: "heat" });
     }
-    if (info.frost) chip("warn", "mdi:snowflake", this._t("frost_now"), { section: "weather" });
-    if (info.wind) chip("warn", "mdi:weather-windy", this._t("wind_now"), { section: "weather" });
     if (info.vacation) chip("warn", "mdi:bag-suitcase", this._t("chip_vacation"), { section: "vacation" });
     if (info.persons.length) {
       const home = info.persons.filter((p) => this._hass.states[p.id]?.state === "home").length;
@@ -947,12 +959,49 @@ class FacadeConductorPanel extends HTMLElement {
     </div>`;
   }
 
+  // Was gerade Fahrten verhindert oder kaputt ist. Ohne solches bleibt die Box weg.
+  _alerts(info) {
+    const out = [];
+    if (info.mode === "off") out.push({ text: this._t("alert_off") });
+    if (info.safety) {
+      const name = info.safety === "alarm" ? this._t("alarm_action") : this._name(info.safety);
+      // gefahren wird nur in Automatik; sonst nicht behaupten, die Räume stünden schon richtig
+      out.push({ text: this._t(info.mode === "auto" ? "alert_safety" : "alert_safety_idle", { name }), go: { section: "safety" } });
+    }
+    for (const id of info.unreachable || []) {
+      const room = info.rooms.find((r) => (r.data.covers || []).includes(id));
+      if (!room) continue; // aus allen Räumen entfernt: nicht mehr Sache von Facade Conductor
+      out.push({ text: this._t("alert_unreachable", { cover: this._name(id), room: room?.name ?? "" }), more: id });
+    }
+    if (info.frost) out.push({ text: this._t("frost_now"), go: { section: "weather" } });
+    if (info.wind) out.push({ text: this._t("wind_now"), go: { section: "weather" } });
+    return out;
+  }
+
+  _alertBox(info) {
+    const alerts = this._alerts(info);
+    if (!alerts.length) return "";
+    const rows = alerts
+      .map(
+        (a) => `<div class="arow"><span>${esc(a.text)}</span>${
+          a.more
+            ? `<button class="btn2" data-more="${esc(a.more)}">${esc(this._t("details"))}</button>`
+            : a.go
+              ? `<button class="btn2" ${this._goAttr(a.go)}>${esc(this._t("alert_open"))}</button>`
+              : ""
+        }</div>`,
+      )
+      .join("");
+    return `<section class="alerts" aria-labelledby="alerts-title"><h2 id="alerts-title">${esc(this._t("alert_title"))}</h2>${rows}</section>`;
+  }
+
   _overview(info) {
-    const hint =
-      info.mode === "auto" ? "" : `<div class="hint">${esc(this._t(info.mode === "off" ? "hint_off" : "hint_dry_run"))}</div>`;
+    // „aus“ steht in der Fehlerbox; der Probelauf ist kein Fehler und bleibt ein Hinweis
+    const hint = info.mode === "dry_run" ? `<div class="hint">${esc(this._t("hint_dry_run"))}</div>` : "";
+    const alerts = this._alertBox(info);
     const sources = this._sources(info);
     const status = this._status(info, sources);
-    if (!info.rooms.length) return `${hint}${status}<div class="card"><p>${esc(this._t("no_rooms"))}</p></div>`;
+    if (!info.rooms.length) return `${alerts}${hint}${status}<div class="card"><p>${esc(this._t("no_rooms"))}</p></div>`;
     const features = [
       ["window_sensor", "mdi:window-closed-variant", "window"],
       ["cooling_sensor", "mdi:thermometer", "cooling"],
@@ -998,7 +1047,7 @@ class FacadeConductorPanel extends HTMLElement {
         </div>`;
       })
       .join("");
-    return `${hint}${status}<div class="grid">${cards}</div>${this._sourcesCard(sources, this._missing(info))}`;
+    return `${alerts}${hint}${status}<div class="grid">${cards}</div>${this._sourcesCard(sources, this._missing(info))}`;
   }
 
   _rooms(info) {
@@ -1007,11 +1056,20 @@ class FacadeConductorPanel extends HTMLElement {
       .filter((a) => !used.has(a.area_id))
       .sort((a, b) => a.name.localeCompare(b.name));
     if (!info.rooms.some((r) => r.id === this._room)) this._room = info.rooms[0]?.id ?? null;
+    // links die Räume, unter dem gewählten seine Abschnitte mit Statuspunkt; rechts eine Karte
     const list = info.rooms
-      .map(
-        (r) =>
-          `<button class="room" data-room="${esc(r.id)}" aria-current="${r.id === this._room}"><span>${esc(r.name)}</span><span class="muted">${esc(pct(r.position))}</span></button>`,
-      )
+      .map((r) => {
+        const open = r.id === this._room;
+        const parts = open
+          ? this._roomParts(r, info)
+              .map(
+                ({ p, state, count }) => `<button class="room sub" data-part="${p}" aria-current="${p === this._part}">
+                  <span>${this._sdot(state || "none")}${esc(this._t(`part_${p}`))}</span>${count ? `<span class="muted">${count}</span>` : ""}</button>`,
+              )
+              .join("")
+          : "";
+        return `<button class="room" data-room="${esc(r.id)}" aria-expanded="${open}"><span class="rname">${esc(r.name)}</span><span class="muted">${esc(pct(r.position))}</span></button>${parts}`;
+      })
       .join("");
     const add = free.length
       ? `<div class="add">
@@ -1023,10 +1081,90 @@ class FacadeConductorPanel extends HTMLElement {
         </div>`
       : `<p class="muted">${esc(this._t("all_areas_used"))}</p>`;
     const room = info.rooms.find((r) => r.id === this._room);
+    const head = room
+      ? `<div class="row"><h2>${esc(room.name)} <span class="muted h2sub">· ${esc(this._t(`part_${this._part}`))}</span></h2>
+          <span class="muted">${esc([room.reason ? this._reasonText(room) : "", room.target != null ? `${this._t("target")} ${pct(room.target)}` : ""].filter(Boolean).join(" · "))}</span></div>`
+      : "";
     return `<div class="split">
-      <div class="card list">${list}${add}</div>
-      <div class="detail">${room ? this._roomForm(room, info) : ""}</div>
+      <nav class="card list" aria-label="${esc(this._t("tab_rooms"))}">${list}${add}</nav>
+      <div class="card roomcard">${head}${room ? this._roomForm(room, info) : ""}</div>
     </div>`;
+  }
+
+  // Abschnitte eines Raums mit Punkt und Zähler: der Punkt sagt, ob ihre Quellen erreichbar sind
+  _roomParts(room, info) {
+    const d = room.data;
+    const sources = [...this._missing(info), ...this._sources(info)].filter((s) => s.go.room === room.id);
+    return ROOM_PARTS.map((p) => {
+      const mine = (p === "overview" ? sources : sources.filter((s) => s.go.part === p)).map((s) => s.state);
+      const state = mine.length ? worst(mine) : ["window", "climate", "sleep"].includes(p) ? "off" : null;
+      const count = p === "covers" ? (d.covers || []).length : p === "situations" ? (d.situations || []).length : 0;
+      return { p, state, count };
+    });
+  }
+
+  // Übersicht eines Raums: gewählte Entitäten und die eigenen von Facade Conductor. Zeile = Detailfenster
+  // von Home Assistant, daneben Entitäts-ID kopieren und zum Abschnitt springen.
+  _roomOverview(room, info) {
+    const sources = this._sources(info).filter((s) => s.go.room === room.id);
+    const missing = this._missing(info).filter((s) => s.rooms.includes(room.id));
+    const ok = sources.filter((s) => s.state === "ok").length;
+    const kind = (id) => this._t(`kind_${id.split(".")[0]}`);
+    const row = ({ id, name, role, state, value, go }) => `<div class="erow">
+        <button class="emain" ${id ? `data-more="${esc(id)}"` : this._goAttr(go)} aria-label="${esc(this._t(id ? "details" : "choose_now"))}: ${esc(name)}">
+          ${this._sdot(state)}<span class="ename"><span>${esc(name)}</span><span class="muted">${esc(id || this._t("src_missing"))}</span></span>
+          <span class="muted erole">${esc(role)}</span><span class="evalue ${state === "ok" ? "" : "warn"}">${esc(value)}</span>
+        </button>
+        ${id ? `<button class="icon" data-copy="${esc(id)}" title="${esc(this._t("copy_id"))}" aria-label="${esc(this._t("copy_id"))}">${ICON_COPY}</button>` : `<span></span>`}
+        ${go ? `<button class="icon" ${this._goAttr(go)} title="${esc(this._t("to_section"))}" aria-label="${esc(this._t("to_section"))}">${ICON_TUNE}</button>` : `<span></span>`}
+      </div>`;
+    const chosen = [
+      ...sources.map((s) => ({ id: s.id, name: this._name(s.id), role: s.label, state: s.state, value: this._srcText(s), go: s.go })),
+      ...missing.map((s) => ({ id: null, name: s.label, role: s.where, state: s.state, value: this._t("src_missing"), go: s.go })),
+    ];
+    const own = (room.entities || []).map((id) => ({
+      id, name: this._name(id).replace(new RegExp(`^${room.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+`), ""),
+      role: kind(id), state: sourceState(id, this._hass.states[id]), value: this._stateText(id), go: null,
+    }));
+    const chips = [
+      `<span class="pill">${this._sdot(worst(sources.map((s) => s.state)))}${esc(this._t("sources_sum", { ok, n: sources.length }))}</span>`,
+      ...missing.map((m) => `<button class="pill warn" ${this._goAttr(m.go)}>${this._sdot("missing")}${esc(`${m.label}: ${this._t("src_missing")}`)}</button>`),
+    ];
+    return `<div class="status">${chips.join("")}</div>
+      ${chosen.length ? `<h3>${esc(this._t("chosen_entities"))}</h3><div class="elist">${chosen.map(row).join("")}</div>` : ""}
+      ${own.length ? `<h3>${esc(this._t("own_entities"))}</h3><div class="elist">${own.map(row).join("")}</div>` : ""}`;
+  }
+
+  // Entitäts-ID in die Zwischenablage. Ohne HTTPS sperrt der Browser navigator.clipboard, dann der alte Weg.
+  async _copy(text) {
+    let done = false;
+    try {
+      if (window.isSecureContext && navigator.clipboard) {
+        await navigator.clipboard.writeText(text);
+        done = true;
+      }
+    } catch (err) {
+      done = false;
+    }
+    if (!done) {
+      const area = Object.assign(document.createElement("textarea"), { value: text });
+      area.setAttribute("readonly", "");
+      area.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+      this.shadowRoot.append(area);
+      area.select();
+      try {
+        done = document.execCommand("copy");
+      } catch (err) {
+        done = false;
+      }
+      area.remove();
+    }
+    this._flash(this._t(done ? "copied" : "copy_failed", { id: text }));
+  }
+
+  // natives Detailfenster von Home Assistant für eine Entität
+  _moreInfo(entityId) {
+    this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
   }
 
   // Suchbare Auswahl statt <select>: Tippen filtert nach Name, Entitäts-ID und Bereich
@@ -1269,21 +1407,13 @@ class FacadeConductorPanel extends HTMLElement {
       }${chosen.has(id) ? this._stateLine(id) : ""}</label>`;
     };
     const rest = covers.filter((id) => !chosen.has(id));
-    // ein Abschnitt zur Zeit; die Leiste zeigt je Abschnitt, ob seine Quellen erreichbar sind
-    const sources = [...this._missing(info), ...this._sources(info)].filter((s) => s.go.room === room.id);
-    const bar = ROOM_PARTS.map((p) => {
-      const mine = sources.filter((s) => s.go.part === p).map((s) => s.state);
-      const state = mine.length ? worst(mine) : ["window", "climate", "sleep"].includes(p) ? "off" : null;
-      const count = p === "covers" ? chosen.size : p === "situations" ? (d.situations || []).length : 0;
-      return `<button class="part" data-part="${p}" aria-current="${p === this._part}">${state ? this._sdot(state) : ""}${esc(this._t(`part_${p}`))}${
-        count ? ` <span class="muted">${count}</span>` : ""
-      }</button>`;
-    }).join("");
+    // ein Abschnitt zur Zeit; welcher, wählt die Leiste links unter dem Raum
     const parts = {
+      overview: this._part === "overview" ? this._roomOverview(room, info) : "",
       covers: `
       <div class="card">
         <h3>${esc(this._t("covers"))}</h3>
-        <p class="muted">${esc(this._t("covers_hint"))}</p>
+        ${this._hint("covers_hint")}
         ${chosen.size ? `<div class="checks open">${[...chosen].map(coverLabel).join("")}</div>` : `<div class="hint">${esc(this._t("no_covers"))}</div>`}
         <details class="sub" data-section="covers-more" ${this._open.has("covers-more") || !chosen.size ? "open" : ""}>
           <summary>${esc(this._t("more_covers", { n: rest.length }))}</summary>
@@ -1303,14 +1433,14 @@ class FacadeConductorPanel extends HTMLElement {
           <select id="f-means" data-field="window_means">
             ${["tilted", "open"].map((m) => `<option value="${m}" ${(d.window_means || "tilted") === m ? "selected" : ""}>${esc(this._t(`means_${m}`))}</option>`).join("")}
           </select></label>
-        <p class="muted">${esc(this._t("window_means_hint"))}</p>
+        ${this._hint("window_means_hint")}
         <label class="switch"><input type="checkbox" id="f-door" ${(d.door ?? DOOR_CLASSES.includes(this._hass.states[d.window_sensor]?.attributes.device_class)) ? "checked" : ""}> ${esc(this._t("door_protect"))}</label>
-        <p class="muted">${esc(this._t("door_protect_hint"))}</p>
+        ${this._hint("door_protect_hint")}
       </div>`,
       situations: `
       <div class="card">
         <h3>${esc(this._t("situations"))}</h3>
-        <p class="muted">${esc(this._t("situations_hint"))}</p>
+        ${this._hint("situations_hint")}
         ${(d.situations || [])
           .map(
             (sit, i) => `<div class="row">
@@ -1341,10 +1471,10 @@ class FacadeConductorPanel extends HTMLElement {
             ${d.direction_deg != null ? `<option value="custom" selected>${esc(this._t("dir_custom", { deg: Math.round(d.direction_deg) }))}</option>` : ""}
             ${DIRECTIONS.map((x) => `<option value="${x}" ${d.direction_deg == null && (d.direction || "none") === x ? "selected" : ""}>${esc(this._t(`dir_${x}`))}</option>`).join("")}
           </select></label>
-        <p class="muted">${esc(this._t("direction_hint"))}</p>
+        ${this._hint("direction_hint")}
         ${(d.covers || []).length > 1
           ? `<details class="sub" ${Object.keys(d.cover_directions || {}).length ? "open" : ""}><summary>${esc(this._t("cover_directions"))}</summary>
-              <p class="muted">${esc(this._t("cover_directions_hint"))}</p>
+              ${this._hint("cover_directions_hint")}
               <div class="positions">${d.covers
                 .map(
                   (c) => `<label class="field">${esc(this._name(c))}
@@ -1373,7 +1503,7 @@ class FacadeConductorPanel extends HTMLElement {
             value="${esc(d.cooling_above ?? "")}" placeholder="24"></label>
         <label class="switch"><input type="checkbox" id="f-cooling-outside" ${d.cooling_outside ? "checked" : ""}> ${esc(this._t("cooling_outside"))}</label>
         ${d.cooling_outside && !info.house.outdoor_temp ? `<div class="hint">${esc(this._t("cooling_outside_missing"))}</div>` : ""}
-        <p class="muted">${esc(this._t("cooling_hint"))}</p>
+        ${this._hint("cooling_hint")}
       </div>
       <div class="card">
         <h3>${esc(this._t("climate"))}</h3>
@@ -1386,31 +1516,31 @@ class FacadeConductorPanel extends HTMLElement {
             ${this._combo("f-wall", "room", "wall_sensor", all.filter((id) => id.startsWith("sensor.") && this._hass.states[id].attributes.device_class === "temperature"), d.wall_sensor)}</label>
         </div>
         ${!d.cooling_sensor || !info.house.outdoor_temp ? `<div class="hint">${esc(this._t("climate_missing"))}</div>` : ""}
-        <p class="muted">${esc(this._t("climate_hint"))}</p>
+        ${this._hint("climate_hint")}
       </div>`,
       sleep: `
       <div class="card">
         <h3>${esc(this._t("sleep"))}</h3>
         <label class="field">${esc(this._t("sleep_sensor"))}
           ${this._combo("f-sleep", "room", "sleep_sensor", sleepers, d.sleep_sensor)}</label>
-        <p class="muted">${esc(this._t("sleep_hint"))}</p>
+        ${this._hint("sleep_hint")}
         ${(d.sleep_sensor || "").startsWith("sensor.")
           ? `<label class="field">${esc(this._t("sleep_watts"))}
               <input id="f-watts" type="number" min="0" max="3000" step="0.5" data-field="sleep_watts"
                 value="${esc(d.sleep_watts ?? "")}" placeholder="5"></label>
-             <p class="muted">${esc(this._t("sleep_watts_hint"))}</p>`
+             ${this._hint("sleep_watts_hint")}`
           : ""}
         <label class="field">${esc(this._t("wake_minutes"))}
           <input id="f-wake" type="number" min="0" max="120" step="1" data-field="sleep_wake_minutes"
             value="${esc(d.sleep_wake_minutes ?? "")}" placeholder="${esc(this._t("wake_now"))}"></label>
-        <p class="muted">${esc(this._t("wake_minutes_hint"))}</p>
+        ${this._hint("wake_minutes_hint")}
         <div class="row start">
           <label class="field">${esc(this._t("pause_start"))}
             <input id="f-pause-start" ${TIME_FIELD} data-pause="sleep_pause_start" value="${esc((pause.sleep_pause_start || "").slice(0, 5))}"></label>
           <label class="field">${esc(this._t("pause_end"))}
             <input id="f-pause-end" ${TIME_FIELD} data-pause="sleep_pause_end" value="${esc((pause.sleep_pause_end || "").slice(0, 5))}"></label>
         </div>
-        <p class="muted">${esc(this._t("pause_hint"))}</p>
+        ${this._hint("pause_hint")}
       </div>
       <div class="card">
         <h3>${esc(this._t("wake"))}</h3>
@@ -1425,18 +1555,18 @@ class FacadeConductorPanel extends HTMLElement {
               <option value="1" ${d.wake_wait ? "selected" : ""}>${esc(this._t("wake_wait"))}</option>
             </select></label>
         </div>
-        <p class="muted">${esc(this._t("wake_hint"))}</p>
+        ${this._hint("wake_hint")}
       </div>`,
       more: `
       <div class="card">
         <h3>${esc(this._t("speaker"))}</h3>
         <label class="field">${esc(this._t("speaker_room"))}
           ${this._combo("f-speaker", "room", "speaker", all.filter((id) => id.startsWith("notify.")), d.speaker)}</label>
-        <p class="muted">${esc(this._t("speaker_hint"))}</p>
+        ${this._hint("speaker_hint")}
       </div>
       <div class="card">
         <h3>${esc(this._t("positions"))}</h3>
-        <p class="muted">${esc(this._t("positions_hint"))}</p>
+        ${this._hint("positions_hint")}
         <div class="positions">
           ${POSITIONS.map(
             (k) => `<label class="field">${esc(this._t(`pos_${k}`))}
@@ -1447,9 +1577,7 @@ class FacadeConductorPanel extends HTMLElement {
       </div>
       <div><button class="btn danger" data-action="remove">${esc(this._t("remove_room"))}</button></div>`,
     };
-    return `<div class="row"><h2>${esc(room.name)}</h2></div>
-      <div class="parts" role="tablist">${bar}</div>
-      ${parts[this._part] || parts.covers}`;
+    return parts[this._part] || this._roomOverview(room, info);
   }
 
   // Bedienen
@@ -1468,6 +1596,8 @@ class FacadeConductorPanel extends HTMLElement {
       el.addEventListener("click", () => (this._leaveRoom(), (this._tab = "rooms"), (this._room = el.dataset.open), this._render())),
     );
     root.querySelectorAll("[data-go]").forEach((el) => el.addEventListener("click", () => this._go(JSON.parse(el.dataset.go))));
+    root.querySelectorAll("[data-more]").forEach((el) => el.addEventListener("click", () => this._moreInfo(el.dataset.more)));
+    root.querySelectorAll("[data-copy]").forEach((el) => el.addEventListener("click", () => this._copy(el.dataset.copy)));
     root.querySelector("[data-all-sources]")?.addEventListener("click", () => ((this._allSources = !this._allSources), this._render()));
     root.querySelectorAll("[data-sec]").forEach((el) =>
       el.addEventListener("click", () => ((this._section = el.dataset.sec), this._render())),
@@ -1716,10 +1846,10 @@ const STYLE = `
   input.pct { width: 72px; }
   input.time { width: 72px; }
   .section { background: var(--card-background-color); border: 1px solid var(--divider-color); border-radius: var(--ha-card-border-radius, 12px); }
-  .section summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 14px 16px; min-height: 24px; cursor: pointer; list-style: none; }
-  .section summary::-webkit-details-marker { display: none; }
-  .section summary::before { content: "▸"; color: var(--secondary-text-color); transition: transform .15s; }
-  .section[open] summary::before { transform: rotate(90deg); }
+  .section > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 14px 16px; min-height: 24px; cursor: pointer; list-style: none; }
+  .section > summary::-webkit-details-marker { display: none; }
+  .section > summary::before { content: "▸"; color: var(--secondary-text-color); transition: transform .15s; }
+  .section[open] > summary::before { transform: rotate(90deg); }
   .s-title { font-size: 16px; font-weight: 500; }
   .s-sum { font-size: 14px; color: var(--secondary-text-color); }
   .s-body { display: flex; flex-direction: column; gap: 12px; padding: 0 16px 16px; }
@@ -1783,10 +1913,33 @@ const STYLE = `
   .grp { font-size: 12px; color: var(--secondary-text-color); margin: 12px 12px 2px; }
   .grp:first-child { margin-top: 4px; }
   .grp-h { margin: 8px 0 -8px; font-size: 14px; color: var(--secondary-text-color); }
-  .parts { display: flex; flex-wrap: wrap; gap: 6px; }
-  .part { font: inherit; font-size: 14px; display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; border-radius: 18px; border: 1px solid var(--divider-color); background: none; color: var(--primary-text-color); cursor: pointer; }
-  .part[aria-current="true"] { background: rgba(var(--rgb-primary-color, 3, 169, 244), .2); border-color: transparent; }
-  .part .muted { margin-left: 6px; }
+  .alerts { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; border-radius: var(--ha-card-border-radius, 12px); background: rgba(219, 68, 55, .14); border: 1px solid rgba(219, 68, 55, .45); }
+  .alerts h2 { font-size: 16px; margin: 0 0 4px; }
+  .arow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 40px; }
+  .qhelp { font-size: 14px; }
+  .qhelp summary { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; list-style: none; color: var(--secondary-text-color); }
+  .qhelp summary::-webkit-details-marker { display: none; }
+  .qhelp .q { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid currentColor; font-size: 13px; font-weight: 500; }
+  .qhelp[open] summary { color: var(--primary-text-color); }
+  .qhelp p { margin: 4px 0 0 30px; }
+  .room.sub { min-height: 40px; padding-left: 28px; }
+  .room[aria-expanded="true"] .rname { font-weight: 500; }
+  .sdot.none { background: none; }
+  .h2sub { font-size: inherit; font-weight: 400; }
+  /* Raumseite: eine Karte rechts, ihre Abschnitte darin flach, durch Linien getrennt */
+  .roomcard .card { border: 0; border-top: 1px solid var(--divider-color); border-radius: 0; padding: 16px 0 0; background: none; }
+  .elist { display: flex; flex-direction: column; }
+  .erow { display: grid; grid-template-columns: minmax(0, 1fr) 40px 40px; align-items: center; gap: 4px; border-top: 1px solid var(--divider-color); }
+  .emain { font: inherit; display: grid; grid-template-columns: 16px minmax(0, 2fr) minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; gap: 12px; min-height: 52px; padding: 4px 8px; border: 0; border-radius: 8px; background: none; color: var(--primary-text-color); text-align: left; cursor: pointer; }
+  .emain:hover, .emain:focus-visible { background: rgba(127, 127, 127, .12); }
+  .ename { display: flex; flex-direction: column; min-width: 0; }
+  .ename > span, .erole { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ename .muted { font-size: 12px; }
+  .evalue { text-align: right; } .evalue.warn { color: var(--warning-color, #ffa600); }
+  .icon { width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 50%; background: none; color: var(--secondary-text-color); cursor: pointer; }
+  .icon:hover, .icon:focus-visible { background: rgba(127, 127, 127, .12); color: var(--primary-text-color); }
+  /* schmal: Wert unter den Namen, sonst schneidet „nicht erreichbar“ den Namen ab */
+  @media (max-width: 560px) { .emain { grid-template-columns: 16px minmax(0, 1fr); row-gap: 2px; } .erole { display: none; } .evalue { grid-column: 2; text-align: left; font-size: 13px; } }
   .daychart { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--divider-color); padding-top: 12px; }
   .daysvg { width: 100%; height: auto; font-size: 11px; }
   .daysvg text { fill: var(--secondary-text-color); }

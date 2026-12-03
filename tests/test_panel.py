@@ -61,6 +61,81 @@ class Einstellungsseite(unittest.TestCase):
         self.assertEqual(_js_list("EVENTS"), _const("EVENTS"))
         self.assertTrue(set(_js_list("DOOR_CLASSES")) <= set(_const("WINDOW_CLASSES")))
 
+    def test_raumseite_uebersicht_und_zeilen(self):
+        self.assertEqual(_js_list("ROOM_PARTS")[0], "overview")  # die Übersicht ist der Einstieg
+        # Zeile öffnet das Detailfenster von Home Assistant; das Ereignis muss aus dem Shadow DOM heraus
+        more = re.search(r"\n  _moreInfo\(entityId\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        self.assertIn('new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true })', more)
+        # Kopieren auch ohne HTTPS: dort fehlt navigator.clipboard
+        copy = re.search(r"\n  async _copy\(text\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        self.assertIn("window.isSecureContext && navigator.clipboard", copy)
+        self.assertIn('document.execCommand("copy")', copy)
+        self.assertLess(copy.index("navigator.clipboard"), copy.index("execCommand"))
+        # fehlende Quellen eines Raums über seine id, nicht über den Namen (Bad steckt in Badezimmer)
+        self.assertIn("this._missing(info).filter((s) => s.rooms.includes(room.id))", PANEL)
+
+    def test_erklaerungen_hinter_fragezeichen(self):
+        # jede lange Erklärung steckt hinter „?“; offen bleibt sie über das Neuzeichnen wie eine Rubrik
+        self.assertNotRegex(PANEL, r'<p class="muted">\$\{esc\(this\._t\("\w+_hint"\)\)\}</p>\n')
+        self.assertGreaterEqual(len(re.findall(r'\$\{this\._hint\("\w+_hint"\)\}', PANEL)), 25)
+        hint = re.search(r"\n  _hint\(key\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        self.assertIn('data-section="${id}" ${this._open.has(id) ? "open" : ""}', hint)
+        # die Regeln der Rubriken (Pfeil, Abstand) dürfen das „?“ darin nicht treffen
+        self.assertNotRegex(PANEL, r"\n  \.section(\[open\])? summary")
+        self.assertIn("  .section > summary::before", PANEL)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js fehlt")
+    def test_fehlerbox_oben_in_der_uebersicht(self):
+        # die Methode selbst ausführen, mit Texten als Schlüssel
+        body = re.search(r"\n  _alerts\(info\) \{(.*?)\n  \}\n", PANEL, re.S).group(1)
+        fake = "{_t: (k, v) => k + (v ? JSON.stringify(v) : ''), _name: (id) => id}"
+        info = {"mode": "off", "safety": "alarm", "unreachable": ["cover.a"], "frost": True, "wind": True,
+                "rooms": [{"name": "Büro", "data": {"covers": ["cover.a"]}}]}
+        call = f"(function(info) {{{body}}}).call({fake}, {json.dumps(info)}).map((a) => [a.text, a.more || null, a.go || null])"
+        out = subprocess.run(["node", "-e", f"console.log(JSON.stringify({call}));"], capture_output=True, encoding="utf-8", check=True)
+        rows = json.loads(out.stdout)
+        self.assertEqual([r[0].split("{")[0] for r in rows], ["alert_off", "alert_safety_idle", "alert_unreachable", "frost_now", "wind_now"])
+        self.assertIn('"name":"alarm_action"', rows[1][0])
+        self.assertEqual(rows[2][1], "cover.a")  # Details öffnen am Rollladen
+        self.assertIn('"room":"Büro"', rows[2][0])
+        run = lambda info: json.loads(subprocess.run(
+            ["node", "-e", f"console.log(JSON.stringify((function(info) {{{body}}}).call({fake}, {json.dumps(info)})));"],
+            capture_output=True, encoding="utf-8", check=True).stdout)
+        for mode in ("auto", "dry_run"):  # der Probelauf ist kein Fehler
+            with self.subTest(mode=mode):
+                quiet = {"mode": mode, "safety": None, "unreachable": [], "frost": False, "wind": False, "rooms": []}
+                self.assertEqual(run(quiet), [])
+        # Sicherheit: nur in Automatik heißt es, die Räume stünden richtig
+        for mode, key in (("auto", "alert_safety{"), ("dry_run", "alert_safety_idle"), ("off", "alert_safety_idle")):
+            with self.subTest(safety=mode):
+                texts = [a["text"] for a in run({**info, "mode": mode, "unreachable": [], "frost": False, "wind": False})]
+                self.assertTrue(any(t.startswith(key) for t in texts), texts)
+        # ein Rollladen in keinem Raum mehr ist nicht Sache von Facade Conductor
+        self.assertEqual(run({**info, "mode": "auto", "safety": None, "frost": False, "wind": False, "rooms": []}), [])
+        # die Box selbst: Kopf, Details am Rollladen, ohne Fehler gar nichts
+        box = re.search(r"\n  _alertBox\(info\) \{(.*?)\n  \}\n", PANEL, re.S).group(1)
+        esc_src = re.search(r"const esc = .*?;\n", PANEL, re.S).group(0)
+        this = (f"{{_t: (k) => k, _name: (id) => id, _goAttr: (g) => 'data-go=\"x\"', "
+                f"_alerts: function(info) {{{body}}}}}")
+        render = lambda i: subprocess.run(
+            ["node", "-e", esc_src + f"console.log(JSON.stringify((function(info) {{{box}}}).call({this}, {json.dumps(i)})));"],
+            capture_output=True, encoding="utf-8", check=True).stdout
+        html = json.loads(render({**info, "mode": "auto", "safety": None, "frost": False, "wind": False}))
+        self.assertIn('<section class="alerts"', html)
+        self.assertIn('data-more="cover.a"', html)
+        self.assertEqual(json.loads(render({"mode": "auto", "safety": None, "unreachable": [], "frost": False, "wind": False, "rooms": []})), "")
+        # ganz oben, vor allem anderen, auf jedem Weg aus der Übersicht
+        overview = re.search(r"\n  _overview\(info\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        # die Rückgaben der Übersicht selbst beginnen mit Bausteinen; die Raumkarten darin mit Markup
+        returns = re.findall(r"return `(\$\{[^`]{0,40})", overview)
+        self.assertGreaterEqual(len(returns), 2)
+        for start in returns:
+            self.assertTrue(start.startswith("${alerts}"), start)
+        # Frost und Sturm stehen nur noch in der Box, nicht zusätzlich als Chip
+        status = re.search(r"\n  _status\(info, sources\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        self.assertNotIn("frost_now", status)
+        self.assertNotIn("wind_now", status)
+
     def test_fensterregel_nennt_offen(self):
         # hinter dem Zustand „Geschlossen“ las sich „zählt als gekippt“ wie eine Aussage über das geschlossene Fenster
         self.assertTrue(STRINGS["de"]["counts_as"].startswith("offen "))
@@ -244,7 +319,7 @@ class Einstellungsseite(unittest.TestCase):
                 self.assertEqual(bool(re.match(pattern, text)), ok)
 
     def test_jeder_text_vorhanden(self):
-        used = set(re.findall(r'_t\("(\w+)"', PANEL))
+        used = set(re.findall(r'_t\("(\w+)"', PANEL)) | set(re.findall(r'_hint\("(\w+)"', PANEL))
         used |= {f"mode_{m}" for m in _js_list("MODES")}
         used |= {f"dir_{d}" for d in _js_list("DIRECTIONS")}
         used |= {f"pos_{p}" for p in _js_list("POSITIONS")}
@@ -261,6 +336,8 @@ class Einstellungsseite(unittest.TestCase):
         used |= {f"part_{p}" for p in _js_list("ROOM_PARTS")}
         used |= {f"src_{s}" for s in ("unknown", "down", "gone", "missing")}
         used |= {f"mold_{m}" for m in ("low", "medium", "high")}
+        # Arten der eigenen Entitäten eines Raums: Sensor, Schlafen, Heizung pausieren, Handbetrieb, Raumgruppe
+        used |= {f"kind_{d}" for d in ("sensor", "binary_sensor", "switch", "cover")}
         self.assertGreater(len(used), 40)
         for lang in ("de", "en"):
             with self.subTest(lang=lang):

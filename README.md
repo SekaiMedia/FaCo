@@ -81,6 +81,32 @@ Conductor „Beta-Versionen anzeigen“ einschalten und am Gerät den Schalter �
 Automationen testen. Erst mit der Betriebsart „Automatik“ steuert sie die Rollläden. Dann
 sollten die alten Automationen für dieselben Rollläden aus sein.
 
+## Heizung bei offenem Fenster
+
+Jeder Raum mit Fensterkontakt bekommt den Sensor „Heizung pausieren“. Er ist an, wenn Fenster oder
+Tür seit 2 Minuten offen oder gekippt sind, und geht beim Schließen sofort wieder aus. Kontakt, Griff
+und Kippsensor sind darin schon zusammengeführt. Meldet der Kontakt kurz nichts, etwa bei einem
+Funkaussetzer, bleibt der letzte Stand bis zu 10 Minuten stehen. Er gilt auch im Probelauf. Eine Heizautomation kann
+ihn abfragen, die Entitäten unten sind Platzhalter:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.wohnzimmer_heizung_pausieren
+    to: ["on", "off"]
+    not_from: ["unavailable", "unknown"]  # ein Neustart schaltet die Heizung nicht um
+actions:
+  - action: climate.set_hvac_mode
+    target:
+      entity_id: climate.wohnzimmer
+    data:
+      hvac_mode: "{{ 'off' if trigger.to_state.state == 'on' else 'heat' }}"
+```
+
+Thermostate mit eigenem Eingang für offene Fenster, etwa über Zigbee2MQTT, lassen sich auch direkt
+damit füttern. Schimmel ist bewusst kein Grund zum Pausieren: weniger Heizen macht die kälteste
+Stelle der Wand feuchter.
+
 ## Hilfe und Mitmachen
 
 Fragen, Fehler und Ideen bitte als [Issue](https://github.com/SekaiMedia/FaCo/issues).
@@ -140,6 +166,11 @@ pre-releases". If you exclude them again later, an installed beta stays until a 
 is out. In 2026.11, enable the "Pre-release" entity on the Facade Conductor device under Settings,
 Devices & services, Marketplace and turn it on. In HACS, enable "Show beta versions" and the
 "Pre-release" switch on the device.
+
+**Heating:** each room with a window contact gets the sensor "Pause heating". It turns on when a
+window or door has been open or tilted for 2 minutes and off as soon as it closes, also in dry run.
+A heating automation can use it like the example above. Mould risk is deliberately no reason to
+pause: less heating makes the coldest spot of the wall damper.
 
 **Help:** please open an [issue](https://github.com/SekaiMedia/FaCo/issues).
 

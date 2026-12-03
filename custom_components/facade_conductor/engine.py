@@ -600,6 +600,32 @@ def direction_range(direction: str | float, width: float = 45) -> tuple[float, f
     return ((center - width) % 360, (center + width) % 360)
 
 
+HEATING_PAUSE_AFTER = 120  # Sekunden; kurzes Aufmachen hält keine Heizung an
+WINDOW_DROPOUT = 600  # so lange gilt ein Kontakt ohne Meldung als unverändert, danach als zu
+
+
+def window_holding(unsure_since: float | None, now: float) -> bool:
+    """Kontakt meldet gerade nichts (Funk-Aussetzer): bis 10 Minuten den letzten Stand halten. Länger nicht,
+    sonst bliebe eine Heizung mit leerer Batterie im Kontakt für immer pausiert."""
+    return unsure_since is not None and now - unsure_since < WINDOW_DROPOUT
+
+
+def open_since_step(window: Window, since: float | None, now: float, holding: bool) -> float | None:
+    """Seit wann Fenster oder Tür offen sind. Ein Aussetzer ist kein Schließen und startet die 2 Minuten
+    bis zur Heizpause nicht neu."""
+    if holding:
+        return since
+    if window is Window.CLOSED:
+        return None
+    return now if since is None else since
+
+
+def heating_paused(window: Window, open_since: float | None, now: float, after: float = HEATING_PAUSE_AFTER) -> bool:
+    """Für Heizautomationen: Fenster oder Tür seit mindestens 2 Minuten nicht zu. Nach dem Schließen sofort
+    wieder aus. Schimmel ist bewusst kein Grund: weniger Heizen macht die kalte Wand feuchter."""
+    return window is not Window.CLOSED and open_since is not None and now - open_since >= after
+
+
 def phase_for(hour: float, night_start: float, night_end: float, dark: bool) -> Phase:
     """Nachtschließung nach Uhrzeit. Außerhalb davon heißt dunkel Dämmerung, morgens wie abends."""
     if situation_active(hour, night_start, night_end):

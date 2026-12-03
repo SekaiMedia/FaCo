@@ -106,7 +106,10 @@ from .engine import (
     direction_range,
     may_move,
     frost_step,
+    heating_paused,
     lagged_phase,
+    open_since_step,
+    window_holding,
     mold_risk,
     next_change,
     phase_for,
@@ -143,7 +146,8 @@ SUN = "sun.sun"
 KEEP_HOUSE = ("phase", "_phase_changed", "frost", "_last_rain", "_last_heavy", "wind", "_last_strong",
               "_away_since", "_log", "_tilt_sent", "_armed", "external_alarm", "daylog")
 KEEP_ROOM = ("manual", "manual_hold", "last_auto_move", "woken_until", "rain_warned", "vacation_phase", "warm",
-             "last_asleep", "situation", "held", "window_since", "hinted", "humid_since", "mold_high",
+             "last_asleep", "situation", "held", "window_since", "window_unsure_since", "heating_pause", "hinted",
+             "humid_since", "mold_high",
              "mold_day")
 def daylog_store(hass: HomeAssistant, entry_id: str) -> Store:
     """Ablage der Tageslichtkurve: übersteht einen Neustart, auch wenn der Recorder den Sensor nicht aufzeichnet.
@@ -184,6 +188,8 @@ class Room:
     wall_sensor: str | None = None
     insulation: float = DEFAULT_INSULATION
     window_since: float | None = None  # seit wann das Fenster offen ist, für die Hinweise
+    heating_pause: bool = False  # Fenster lange genug offen: Heizautomationen fragen das ab
+    window_unsure_since: float | None = None  # seit wann der Kontakt nichts meldet
     hinted: set[str] = field(default_factory=set)  # schon gegebene Hinweise, bis das Fenster wieder zu ist
     humid_since: float | None = None
     mold_high: float = 0  # Sekunden mit hohem Schimmelrisiko heute
@@ -432,6 +438,11 @@ class Conductor:
         if service == "resume" and not chosen:
             self.external_alarm = None
         self._schedule()
+
+    @property
+    def safety_active(self) -> str | None:
+        """Was gerade die Sicherheit auslöst: der Auslöser, „alarm“ für die Aktion, sonst nichts."""
+        return self._safety_trigger or ("alarm" if self.external_alarm is not None else None)
 
     def next_move(self, room: Room) -> tuple[Any, int]:
         """Nächste feste Fahrt des Raums: Uhrzeit und Ziel."""
@@ -711,7 +722,12 @@ class Conductor:
                     self._task(self.messages.async_rain(room, room.state.door))
             elif not light_wet:
                 room.rain_warned = False
-            self._hints(room, window, stamp, outside_t, outside_rh)
+            unsure = any(self._value(e) in ("unavailable", "unknown") for e in (room.window_sensor, room.tilt_sensor) if e)
+            room.window_unsure_since = (room.window_unsure_since or stamp) if unsure else None
+            holding = window_holding(room.window_unsure_since, stamp)
+            self._hints(room, window, stamp, outside_t, outside_rh, holding)
+            if not holding:
+                room.heating_pause = heating_paused(window, room.window_since, stamp)
             positions = self._current(room)
             if not positions:
                 room.decision = None
@@ -792,7 +808,8 @@ class Conductor:
             self.wind,
             self.vacation,
             tuple(sorted(current.items())),
-            tuple((r.decision, r.state, r.manual, r.situation) for r in self.rooms),
+            # heating_pause gehört hinein: sie wechselt nach 2 Minuten, ohne dass sich sonst etwas tut
+            tuple((r.decision, r.state, r.manual, r.situation, r.heating_pause) for r in self.rooms),
             tuple((r.advice, round(r.humidity_after or 0), r.mold, round(r.humidity_spot or 0)) for r in self.rooms),
         )
         if snapshot == self._snapshot:
@@ -836,13 +853,13 @@ class Conductor:
         state = self.hass.states.get(entity_id) if entity_id else None
         return state.name if state else str(entity_id)
 
-    def _hints(self, room: Room, window: Window, stamp: float, outside_t: float | None, outside_rh: float | None) -> None:
+    def _hints(
+        self, room: Room, window: Window, stamp: float, outside_t: float | None, outside_rh: float | None, holding: bool
+    ) -> None:
         """Hinweise zu offenen Fenstern sowie Lüftungsrechner und Schimmelwarner, je Raum."""
-        if window is Window.CLOSED:
-            room.window_since = None
+        room.window_since = open_since_step(window, room.window_since, stamp, holding)
+        if room.window_since is None:
             room.hinted = {h for h in room.hinted if h in ("humid", "mold")}
-        elif room.window_since is None:
-            room.window_since = stamp
         inside_t = self._number(room.cooling_sensor)
         hints = []
         hint = window_hint(window, stamp - (room.window_since or stamp), outside_t, inside_t, float(self.house[CONF_COLD_BELOW]))

@@ -212,6 +212,12 @@ def ws_info(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
     conductor = entry.runtime_data
     ent_reg = er.async_get(hass)
     live = {room.subentry_id: room for room in conductor.rooms}
+    # eigene Entitäten je Raum, für die Übersicht der Raumseite
+    own: dict[str | None, list[str]] = {}
+    for reg in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
+        # von Hand deaktiviert hat keinen Zustand und stünde sonst als Fehler da
+        if not reg.disabled_by:
+            own.setdefault(reg.config_subentry_id, []).append(reg.entity_id)
     rooms = []
     for sub in entry.subentries.values():
         if sub.subentry_type != SUBENTRY_ROOM:
@@ -232,6 +238,7 @@ def ws_info(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
                 "mold": room.mold if room else None,
                 "humidity_spot": round(room.humidity_spot) if room and room.humidity_spot is not None else None,
                 "advice": room.advice if room else None,
+                "entities": sorted(own.get(sub.subentry_id, [])),
                 "reason_entity": ent_reg.async_get_entity_id("sensor", DOMAIN, f"{sub.subentry_id}_reason"),
                 "manual_entity": ent_reg.async_get_entity_id("switch", DOMAIN, f"{sub.subentry_id}_manual"),
             }
@@ -245,6 +252,9 @@ def ws_info(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
             "frost": conductor.frost,
             "wind": conductor.wind,
             "vacation": conductor.vacation,
+            # für die Fehlerbox der Übersicht; Frost, Sturm und Betriebsart stehen schon oben
+            "unreachable": conductor.messages.unreachable,
+            "safety": conductor.safety_active,
             "vacation_entity": ent_reg.async_get_entity_id("switch", DOMAIN, f"{entry.entry_id}_vacation"),
             "house": {k: conductor.house.get(k) for k in HOUSE_KEYS},
             "positions": {k: int(v) for k, v in {**DEFAULT_POSITIONS, **conductor.house.get(CONF_POSITIONS, {})}.items()},

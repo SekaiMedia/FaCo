@@ -1,6 +1,7 @@
 """Was erst beim Import in Home Assistant auffiele; die Tests laufen ohne Home Assistant."""
 
 import ast
+import json
 import re
 import unittest
 from pathlib import Path
@@ -27,6 +28,40 @@ class Struktur(unittest.TestCase):
                         else:
                             seen_default = name
 
+
+    def test_heizung_pausieren_je_raum_mit_fenster(self):
+        sensor = (BASE / "binary_sensor.py").read_text(encoding="utf-8")
+        self.assertIn("HeatingPauseSensor(conductor, room) for room in conductor.rooms if room.window_sensor", sensor)
+        conductor = (BASE / "conductor.py").read_text(encoding="utf-8")
+        self.assertRegex(conductor, r"if not holding:\n\s+room\.heating_pause = heating_paused\(window, room\.window_since, stamp\)")
+        # sonst wird der Sensor nie neu geschrieben: nach 2 Minuten ändert sich außer der Pause nichts
+        snapshot = re.search(r"snapshot = \((.*?)\n        \)", conductor, re.S).group(1)
+        self.assertIn("r.heating_pause", snapshot)
+        keep = re.search(r"KEEP_ROOM = \((.*?)\)", conductor, re.S).group(1)
+        for name in ("window_since", "window_unsure_since", "heating_pause"):
+            self.assertIn(f'"{name}"', keep)
+        # gilt auch bei ausgeschalteter Betriebsart: verfügbar hängt nicht am Modus
+        avail = re.search(r"class HeatingPauseSensor.*?def available.*?return (.*?)\n", sensor, re.S).group(1)
+        self.assertNotIn("mode", avail)
+        for lang in ("de", "en"):
+            names = json.loads((BASE / "translations" / f"{lang}.json").read_text(encoding="utf-8"))
+            self.assertIn("heating_pause", names["entity"]["binary_sensor"])
+
+    def test_fehlerbox_bekommt_ausfaelle_und_sicherheit(self):
+        source = (BASE / "websocket.py").read_text(encoding="utf-8")
+        self.assertIn('"unreachable": conductor.messages.unreachable,', source)
+        self.assertIn('"safety": conductor.safety_active,', source)
+        messages = (BASE / "messages.py").read_text(encoding="utf-8")
+        # nur, was gerade noch fehlt: bei ausgeschalteter Betriebsart läuft die Prüfung nicht
+        self.assertIn("return sorted(c for c in self._sent if (s := self.hass.states.get(c)) is None or s.state == STATE_UNAVAILABLE)", messages)
+        conductor = (BASE / "conductor.py").read_text(encoding="utf-8")
+        self.assertIn('return self._safety_trigger or ("alarm" if self.external_alarm is not None else None)', conductor)
+
+    def test_raumuebersicht_bekommt_eigene_entitaeten(self):
+        source = (BASE / "websocket.py").read_text(encoding="utf-8")
+        self.assertIn('"entities": sorted(own.get(sub.subentry_id, []))', source)
+        # von Hand deaktivierte haben keinen Zustand und stünden als Fehler da
+        self.assertRegex(source, r"if not reg\.disabled_by:\n\s+own\.setdefault")
 
     def test_tageslicht_einmal_von_der_platte(self):
         # Der Merker reist mit dem Protokoll durch jedes Neuladen. Ein Neuladen vor dem Start reicht ein
