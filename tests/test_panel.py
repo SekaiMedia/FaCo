@@ -74,6 +74,23 @@ class Einstellungsseite(unittest.TestCase):
         # fehlende Quellen eines Raums über seine id, nicht über den Namen (Bad steckt in Badezimmer)
         self.assertIn("this._missing(info).filter((s) => s.rooms.includes(room.id))", PANEL)
 
+    def test_seitenleisten_gleich_gebaut(self):
+        # Räume und Einstellungen: dunklere Gruppenköpfe, eingerückte Unterpunkte mit Linie dazwischen
+        self.assertIn('<div class="nhead">${esc(this._t(`grp_${g}`))}</div>', PANEL)
+        self.assertIn('<button class="room sub" data-sec="${s}"', PANEL)
+        self.assertIn('<button class="room nhead" data-room="${esc(r.id)}"', PANEL)
+        self.assertIn('<button class="room sub" data-part="${p}"', PANEL)
+        head = re.search(r"\n  \.nhead \{([^}]*)\}", PANEL)
+        self.assertIn("background: var(--primary-background-color", head.group(1))
+        # .room setzt den Hintergrund auf none; .nhead gewinnt nur, wenn es danach steht
+        self.assertGreater(head.start(), PANEL.index("\n  .room {"))
+        line = re.search(r"\n  \.room\.sub \+ \.room\.sub::before \{([^}]*)\}", PANEL).group(1)
+        self.assertIn("border-top: 1px solid var(--divider-color)", line)
+        sub = re.search(r"\n  \.room\.sub \{([^}]*)\}", PANEL).group(1)
+        self.assertIn("position: relative", sub)
+        self.assertIn("padding-left: 28px", sub)
+        self.assertIn("left: 28px", line)  # Linie beginnt an der Einrückung
+
     def test_erklaerungen_hinter_fragezeichen(self):
         # jede lange Erklärung steckt hinter „?“; offen bleibt sie über das Neuzeichnen wie eine Rubrik
         self.assertNotRegex(PANEL, r'<p class="muted">\$\{esc\(this\._t\("\w+_hint"\)\)\}</p>\n')
@@ -272,6 +289,140 @@ class Einstellungsseite(unittest.TestCase):
         script = source + f"console.log(JSON.stringify({json.dumps(list(cases))}.map((t) => parseTime(t) ?? null)));"
         out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
         self.assertEqual(dict(zip(cases, json.loads(out))), cases)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js fehlt")
+    def test_zahl_ausserhalb(self):
+        cases = [["50", "0", "100", False], ["0", "0", "100", False], ["100", "0", "100", False],
+                 ["-1", "0", "100", True], ["101", "0", "100", True], ["0.29", "0.3", "1", True],
+                 ["5000", "0", "", False], ["abc", "0", "100", True]]
+        call = f"{json.dumps(cases)}.map(([v, lo, hi]) => outOfRange(v, lo, hi))"
+        self.assertEqual(_node(["outOfRange"], call), [c[3] for c in cases])
+
+    def test_meldungen_bleiben_stehen(self):
+        # Live-Bereiche einmal im Gerüst, nicht bei jedem Neuzeichnen neu (sonst sagt der Bildschirmleser nichts)
+        ctor = re.search(r"\n  constructor\(\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        self.assertIn('<div class="toast" role="status"></div><div class="errbar" role="alert"></div><div class="sr" role="alert"></div>', ctor)
+        render = re.search(r"\n  _render\(\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        self.assertIn("this._app.innerHTML = `", render)
+        self.assertNotIn("root.innerHTML", render)
+        self.assertNotIn("toast", render)
+        flash = re.search(r"\n  _flash\(text\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        self.assertNotIn("_render", flash)
+        self.assertIn("toast.textContent = text", flash)
+
+    def test_fehler_am_feld(self):
+        call = re.search(r"\n  async _call\(.*?\n  \}\n", PANEL, re.S).group(0)
+        failed = call[call.index("catch"):]
+        # ein Fehler geht ans Feld mit dem eingegebenen Wert, sonst in den bleibenden Fehlerbereich, nie in „Gespeichert“
+        self.assertNotIn("_flash", failed)
+        self.assertIn("this._errors.set(field, { text, value:", failed)
+        self.assertIn("this._fail(text)", failed)
+        self.assertIn("this._errors.delete(field)", call[: call.index("catch")])
+        render = re.search(r"\n  _render\(\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        self.assertIn("this._showErrors();", render)  # nach dem Neuzeichnen wieder anbringen
+        show = re.search(r"\n  _showErrors\(\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        for part in ("el.value = value", 'setAttribute("aria-invalid", "true")', 'setAttribute("aria-describedby", id)'):
+            self.assertIn(part, show)
+        # kein Fehler mehr nur als kurze Einblendung
+        self.assertNotRegex(PANEL, r'_flash\(this\._t\("(time_invalid|error|err_\w+)"')
+        # Feldfehler werden angesagt, nicht nur über aria-describedby beim nächsten Fokus
+        self.assertIn("this._announce(el, text);", failed)
+        helper = re.search(r"const invalid = \(el, text\) => \{.*?\n    \};\n", PANEL, re.S).group(0)
+        self.assertIn("this._announce(el, text);", helper)
+        # die Fehlerleiste gibt den Fokus beim Schließen zurück
+        fail = re.search(r"\n  _fail\(text\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        self.assertIn("this._calm(target)", fail)
+        self.assertIn("if (inBar) close.focus();", fail)
+        # mehrere Fehler in einem Zug: eine gesammelte Ansage
+        announce = re.search(r"\n  _announce\(el, text\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        self.assertIn('sr.textContent = this._said.join(" ")', announce)
+
+    def test_ecken_statt_kreise(self):
+        # Karten 12px, Bedienelemente 8px, kleine Marken 6px; rund sind nur die Statuspunkte
+        style = PANEL[PANEL.index("const STYLE"):]
+        round_ = re.findall(r"\n  ([^{\n]+?) \{[^}]*border-radius: 50%", style)
+        self.assertEqual(sorted(round_), [".dot", ".sdot"])
+        radii = {int(r) for r in re.findall(r"border-radius: (\d+)px", style)}
+        self.assertLessEqual(max(radii), 12, "Pille statt runder Ecke")
+        # Hilfe als Endstück der Modus-Leiste, aber außerhalb der Auswahlgruppe (sonst ein vierter „Modus“)
+        self.assertIn('<div class="modebar">${this._modes(info)}<button class="help" data-help', PANEL)
+        modes = re.search(r"\n  _modes\(info\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        self.assertNotIn("help", modes)
+        self.assertRegex(style, r"\.modebar \{[^}]*border-radius: 8px;[^}]*overflow: hidden;")
+        # overflow: hidden schneidet den Fokusring außen ab
+        self.assertIn(".modebar button:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }", style)
+        # eigener Name, nicht derselbe wie die Auswahlgruppe; verweist auf den Hilfetext
+        self.assertIn('aria-controls="mode-help" aria-label="${esc(this._t("mode_help"))}"', PANEL)
+        self.assertIn('<div class="helpbox" id="mode-help">', PANEL)
+        # schmal: die Verengung muss hinter den Grundregeln stehen, sonst überschreiben die sie
+        narrow = style.index("@media (max-width: 400px) { .seg button { padding: 0 8px;")
+        self.assertGreater(narrow, style.index("\n  .seg button {"))
+        self.assertGreater(narrow, style.index("\n  .help {"))
+
+    def test_fehler_wandert_nicht(self):
+        # Raumwechsel: gleiche Feld-IDs in jedem Raum, also alle Fehler weg
+        leave = re.search(r"\n  _leaveRoom\(\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        self.assertIn("this._errors.clear();", leave)
+        # Korrigieren räumt den Hinweis, sonst stellt das Neuzeichnen den alten Wert wieder her
+        ctor = re.search(r"\n  constructor\(\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        typing = ctor[ctor.index('addEventListener("input"'):]
+        self.assertIn("if (sel && this._errors.delete(sel)) this._showErrors();", typing[: typing.index("});")])
+        # Lux: der nie gespeicherte Wert des Nachbarn fällt weg, auch aus dem Feld
+        self.assertIn("if (this._errors.delete(`#h-${other}`)) {", PANEL)
+        self.assertIn("root.getElementById(`h-${other}`).value = this._info.house[other];", PANEL)
+        # späte Antwort nach Raum- oder Ansichtswechsel gehört nicht ans gleichnamige Feld dort
+        call = re.search(r"\n  async _call\(.*?\n  \}\n", PANEL, re.S).group(0)
+        self.assertIn("const here = () => field && view === this._view;", call)
+        self.assertIn("if (here()) this._errors.delete(field);", call)
+        self.assertIn("const el = here() && this.shadowRoot.querySelector(field);", call)
+        # Auswahl im Entwurf kommt ohne input-Ereignis: dort räumen
+        self.assertIn("if (value) this._errors.delete(`#${CSS.escape(combo.dataset.combo)}`);", PANEL)
+        self.assertIn("if (states?.value) this._errors.delete(`#${states.id}`);", PANEL)
+
+    def test_pruefen_vor_dem_senden(self):
+        check = re.search(r"\n  _check\(el, allowEmpty, old\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        self.assertIn("el.validity?.badInput", check)
+        self.assertIn('allowEmpty ? null : this._t("err_required"', check)
+        self.assertIn("parseTime(el.value) ? null", check)
+        self.assertIn("outOfRange(el.value, el.min, el.max)", check)
+        # jeder Speicherweg mit Zahlen oder Uhrzeiten prüft vorher
+        for attr in ("data-house", "data-hpos", "data-field", "data-pause", "data-pos", "data-cover-dir"):
+            with self.subTest(attr=attr):
+                block = re.search(rf'root\.querySelectorAll\("\[{attr}\]"\)\.forEach\(\(el\) =>\n.*?\n    \);\n', PANEL, re.S).group(0)
+                # jede Prüfung bricht ab, und keine Speicherung (außer der Auswahlliste) steht davor
+                checks = list(re.finditer(r"if \([^\n]*\b(invalid|invalidAny)\(", block))
+                self.assertTrue(checks)
+                for check in checks:
+                    line = block[check.start() : block.index(";", check.start()) + 1]
+                    self.assertRegex(line, r"\)\)\s*return;$")
+                body = "\n".join(l for l in block.split("\n") if 'el.tagName === "SELECT"' not in l)
+                first = re.search(r"if \([^\n]*\b(invalid|invalidAny)\(", body).start()
+                self.assertNotRegex(body[:first], r"\b(save|saveHouse)\(")
+        self.assertIn('lux.lux_dark >= lux.lux_bright ? this._t("err_lux_order")', PANEL)
+
+    def test_entwurf_bleibt_bei_fehler(self):
+        add = re.search(r"const addDraft = async \(saving\) => \{.*?\n    \};\n", PANEL, re.S).group(0)
+        self.assertIn("if (!(await saving))", add)
+        self.assertIn("this._draft = draft;", add)
+        # die Hinzufügen-Knöpfe leeren den Entwurf nicht selbst vor dem Speichern, sondern über addDraft
+        for action in ("sit-add", "safety-add"):
+            with self.subTest(action=action):
+                block = re.search(rf'\[data-action={action}\]"\)\?\.addEventListener\("click", \(\) => \{{.*?\n    \}}\);\n', PANEL, re.S).group(0)
+                self.assertNotIn("this._draft = {}", block)
+                self.assertIn("addDraft(", block)
+
+    def test_fokus_bleibt(self):
+        render = re.search(r"\n  _render\(\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        self.assertIn("const focused = active && this._selector(active);", render)
+        self.assertIn("this._calm(target)", render)
+        self.assertIn("c.scrollTop = scrolls[i]", render)
+        # Suchfeld: Fokus zurück, ohne dass die Liste aufgeht
+        self.assertIn('input.addEventListener("focus", () => this._calmFocus || (input.select(), draw()));', PANEL)
+        calm = re.search(r"\n  _calm\(el\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        self.assertLess(calm.index("this._calmFocus = true"), calm.index("el.focus()"))
+        # Neuladen nur blockieren, solange die Liste offen ist, nicht schon bei Fokus im Suchfeld
+        self.assertIn(""".matches('.combo-input[aria-expanded="true"]')""", PANEL)
+        self.assertEqual(PANEL.count('this._fallback = "[data-action='), 2)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js fehlt")
     def test_suche(self):

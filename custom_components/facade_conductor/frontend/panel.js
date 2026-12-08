@@ -187,6 +187,11 @@ const words = (s) =>
 const sameName = (a, b) => words(a) === words(b);
 // leeres Feld heißt „kein Wert“
 const num = (v) => (v === undefined || v === "" ? null : Number(v));
+// Zahl außerhalb von min und max eines Feldes (leere Grenze heißt offen) oder gar keine Zahl
+const outOfRange = (value, min, max) => {
+  const n = Number(value);
+  return !Number.isFinite(n) || (min !== "" && n < Number(min)) || (max !== "" && n > Number(max));
+};
 const splitList = (text) => (text || "").split(",").map((x) => x.trim()).filter(Boolean);
 const COLLATOR = new Intl.Collator(undefined, { sensitivity: "base" });
 const esc = (s) =>
@@ -196,10 +201,20 @@ class FacadeConductorPanel extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
+    // Gerüst einmal anlegen: die Meldebereiche bleiben beim Neuzeichnen stehen, nur ihr Text wechselt.
+    // Ein Live-Bereich, der samt Inhalt neu entsteht, wird von Bildschirmlesern oft nicht angesagt.
+    this.shadowRoot.innerHTML = `<style>${STYLE}</style><div id="app"></div>
+      <div class="toast" role="status"></div><div class="errbar" role="alert"></div><div class="sr" role="alert"></div>`;
+    this._app = this.shadowRoot.getElementById("app");
+    // Fehler am Feld: Selektor → { text, value }, bis das Feld geglückt gespeichert, korrigiert oder der Raum verlassen ist
+    this._errors = new Map();
     // wer tippt, wird nicht neu gezeichnet, bis das Feld übernommen oder verlassen ist
     this._typing = false;
     this.shadowRoot.addEventListener("input", (e) => {
       if (e.target.matches?.("input:not([type=checkbox]):not(.combo-input)")) this._typing = true;
+      // wer korrigiert, braucht den alten Hinweis nicht mehr; geprüft wird beim Übernehmen erneut
+      const sel = this._selector(e.target);
+      if (sel && this._errors.delete(sel)) this._showErrors();
     });
     for (const type of ["change", "focusout"]) this.shadowRoot.addEventListener(type, () => (this._typing = false));
     this._watch = [];
@@ -208,7 +223,6 @@ class FacadeConductorPanel extends HTMLElement {
     this._room = null;
     this._info = null;
     this._key = null;
-    this._toast = "";
     this._open = new Set();
     this._combos = {};
     this._coverFilter = "";
@@ -300,8 +314,8 @@ class FacadeConductorPanel extends HTMLElement {
   }
 
   async _load() {
-    // nicht neu zeichnen, während jemand tippt; der nächste Takt holt es nach
-    if (this._typing || this.shadowRoot.activeElement?.classList.contains("combo-input")) return;
+    // nicht neu zeichnen, während jemand tippt oder eine Suchliste offen ist; der nächste Takt holt es nach
+    if (this._typing || this.shadowRoot.activeElement?.matches('.combo-input[aria-expanded="true"]')) return;
     this._loadedAt = Date.now();
     let info = null;
     let error = null;
@@ -337,14 +351,28 @@ class FacadeConductorPanel extends HTMLElement {
     setTimeout(() => this._load(), 1500);
   }
 
-  async _call(message, toast = this._t("saved")) {
+  // field: Selektor des auslösenden Feldes; ein Fehler steht dann dort statt oben
+  async _call(message, toast = this._t("saved"), field = null) {
+    // wer während der Anfrage Raum oder Ansicht wechselt, hat dort ein gleichnamiges, aber fremdes Feld
+    const view = this._view;
+    const here = () => field && view === this._view;
     try {
       const result = await this._hass.callWS(message);
+      if (here()) this._errors.delete(field);
       this._flash(toast);
+      // die vorab geänderte Anzeige (neue Zeile, entfernter Eintrag) gleich zeigen; Fokus und Scrollstand bleiben
+      if (!this._typing) this._render();
       this._reloadSoon();
-      return result;
+      return result ?? true; // Befehle ohne Rückgabe gelten auch als geglückt
     } catch (err) {
-      this._flash(this._t("error", { msg: err.message || err.code }));
+      const text = this._t("error", { msg: err.message || err.code });
+      const el = here() && this.shadowRoot.querySelector(field);
+      if (el) {
+        // die Eingabe bleibt im Feld, damit man sie korrigieren kann
+        this._errors.set(field, { text, value: el.classList.contains("combo-input") ? undefined : el.value });
+        this._showErrors();
+        this._announce(el, text);
+      } else this._fail(text);
       // die Anzeige wurde schon vorab geändert; den echten Stand neu holen
       this._key = null;
       this._load();
@@ -352,26 +380,101 @@ class FacadeConductorPanel extends HTMLElement {
     }
   }
 
+  // Erfolg: kurz unten. Der Bereich bleibt stehen, nur der Text wechselt.
   _flash(text) {
-    this._toast = text;
-    if (this._typing) {
-      // neu zeichnen nähme die gerade getippte Eingabe mit
-      this.shadowRoot.querySelector(".toast")?.remove();
-      const toast = Object.assign(document.createElement("div"), { className: "toast", textContent: text });
-      toast.setAttribute("role", "status");
-      this.shadowRoot.append(toast);
-    } else this._render();
+    const toast = this.shadowRoot.querySelector(".toast");
+    toast.textContent = text;
     clearTimeout(this._toastTimer);
-    this._toastTimer = setTimeout(() => ((this._toast = ""), this.shadowRoot.querySelector(".toast")?.remove()), 2500);
+    this._toastTimer = setTimeout(() => (toast.textContent = ""), 2500);
+  }
+
+  // Fehler ohne eigenes Feld: bleibt stehen, bis er geschlossen wird
+  _fail(text) {
+    const root = this.shadowRoot;
+    const bar = root.querySelector(".errbar");
+    const active = root.activeElement;
+    const inBar = active && bar.contains(active);
+    // Rücksprung merken; steht man schon in der Leiste, gilt der vom ersten Fehler
+    if (!inBar) this._failBack = active && this._selector(active);
+    bar.innerHTML = `<span>${esc(text)}</span><button class="icon" aria-label="${esc(this._t("close"))}">×</button>`;
+    const close = bar.querySelector("button");
+    close.addEventListener("click", () => {
+      bar.textContent = "";
+      // der Knopf verschwindet: Fokus zurück, wo man war, sonst an den gewählten Reiter, nicht an den Seitenanfang
+      const back = this._failBack;
+      const target = (back && root.querySelector(back)) || root.querySelector('[role=tab][aria-selected="true"]');
+      if (target) this._calm(target);
+    });
+    // der alte Knopf ist ersetzt: der Fokus bleibt in der Leiste
+    if (inBar) close.focus();
+  }
+
+  // Feldfehler zusätzlich ansagen: aria-describedby wird erst vorgelesen, wenn das Feld den Fokus hat
+  _announce(el, text) {
+    // Felder im Satz tragen ihren Namen als aria-label, die übrigen als Text vorn im label
+    const name = el.getAttribute("aria-label") || el.closest("label")?.firstChild?.textContent.trim();
+    // mehrere Fehler in einem Zug (Entwurf, Feldgruppe) als eine Ansage, sonst bleibt nur die letzte
+    if (!this._said) {
+      const sr = this.shadowRoot.querySelector(".sr");
+      this._said = [];
+      // leeren und kurz danach setzen, sonst wird derselbe Text kein zweites Mal angesagt
+      sr.textContent = "";
+      setTimeout(() => ((sr.textContent = this._said.join(" ")), (this._said = null)), 50);
+    }
+    this._said.push(name ? `${name}: ${text}` : text);
+  }
+
+  // Fehler am Feld zeigen: Text darunter, aria-invalid, der falsche Wert bleibt stehen.
+  // Fehlt das Feld (Ansicht verlassen), ist die Eingabe verworfen.
+  _showErrors() {
+    const root = this.shadowRoot;
+    root.querySelectorAll(".ferr").forEach((e) => e.remove());
+    root.querySelectorAll("[aria-invalid]").forEach((e) => (e.removeAttribute("aria-invalid"), e.removeAttribute("aria-describedby")));
+    let n = 0;
+    for (const [sel, { text, value }] of this._errors) {
+      const el = root.querySelector(sel);
+      if (!el) {
+        this._errors.delete(sel);
+        continue;
+      }
+      if (value !== undefined) el.value = value;
+      const id = `ferr-${n++}`;
+      el.setAttribute("aria-invalid", "true");
+      el.setAttribute("aria-describedby", id);
+      // aria-hidden: gehört nicht in den Namen des Feldes, sondern wird über aria-describedby vorgelesen
+      const msg = Object.assign(document.createElement("span"), { id, className: "ferr", textContent: text });
+      msg.setAttribute("aria-hidden", "true");
+      (el.closest("label") || el.parentElement).append(msg);
+    }
+  }
+
+  // Prüfen vor dem Senden: Text des Fehlers oder null. old ist der bisherige Wert für Pflichtfelder.
+  _check(el, allowEmpty, old) {
+    const fmt = (v) => Number(v).toLocaleString(this._hass?.locale?.language);
+    const range = () => this._t("err_range", { min: fmt(el.min), max: fmt(el.max) });
+    if (el.validity?.badInput) return range();
+    if (el.value.trim() === "") return allowEmpty ? null : this._t("err_required", { old: old ?? "–" });
+    if (el.dataset.time !== undefined) return parseTime(el.value) ? null : this._t("time_invalid", { value: el.value.trim() });
+    return outOfRange(el.value, el.min, el.max) ? range() : null;
+  }
+
+  // Fokus setzen, ohne dass ein Suchfeld seine Liste öffnet
+  _calm(el) {
+    this._calmFocus = true;
+    el.focus();
+    this._calmFocus = false;
   }
 
   // Zeichnen
 
   _render() {
     const root = this.shadowRoot;
-    // ein Suchfeld nach der Auswahl nicht wieder fokussieren, sonst öffnet sich die Liste erneut
     const active = root.activeElement;
-    const focused = !active || active.classList.contains("combo-input") ? null : this._selector(active);
+    const focused = active && this._selector(active);
+    // Scrollstand der Listen (Rollläden, Kontakte) über das Neuzeichnen halten, solange die Ansicht gleich bleibt
+    const view = `${this._tab}|${this._section}|${this._room}|${this._part}`;
+    const scrolls = view === this._view ? [...root.querySelectorAll(".checks")].map((c) => c.scrollTop) : [];
+    this._view = view;
     this._all = Object.keys(this._hass.states);
     this._combos = {};
     const info = this._info;
@@ -380,13 +483,11 @@ class FacadeConductorPanel extends HTMLElement {
       : !info
         ? ""
         : this[`_${this._tab}`](info);
-    root.innerHTML = `
-      <style>${STYLE}</style>
+    this._app.innerHTML = `
       <div class="toolbar">
         <ha-menu-button></ha-menu-button>
         <div class="title">Facade Conductor</div>
-        ${info ? this._modes(info) : ""}
-        ${info ? `<button class="help" data-help aria-expanded="${this._help}" aria-label="${esc(this._t("mode"))}">?</button>` : ""}
+        ${info ? `<div class="modebar">${this._modes(info)}<button class="help" data-help aria-expanded="${this._help}" aria-controls="mode-help" aria-label="${esc(this._t("mode_help"))}">?</button></div>` : ""}
       </div>
       ${this._help ? this._modeHelp() : ""}
       <div class="tabs" role="tablist">
@@ -396,12 +497,16 @@ class FacadeConductorPanel extends HTMLElement {
           )
           .join("")}
       </div>
-      <div class="content">${body}</div>
-      ${this._toast ? `<div class="toast" role="status">${esc(this._toast)}</div>` : ""}`;
+      <div class="content">${body}</div>`;
     this._menu = root.querySelector("ha-menu-button");
     this._menu.hass = this._hass;
     this._menu.narrow = this._narrow;
-    if (focused) root.querySelector(focused)?.focus();
+    root.querySelectorAll(".checks").forEach((c, i) => scrolls[i] && (c.scrollTop = scrolls[i]));
+    this._showErrors();
+    // Fokus zurück an dieselbe Stelle; ist sie weg (Zeile entfernt), an die vorgemerkte Ersatzstelle
+    const target = (focused && root.querySelector(focused)) || (this._fallback && root.querySelector(this._fallback));
+    this._fallback = null;
+    if (target) this._calm(target);
     this._bind();
   }
 
@@ -417,7 +522,7 @@ class FacadeConductorPanel extends HTMLElement {
     try {
       await this._hass.callService(domain, service, data);
     } catch (err) {
-      this._flash(this._t("error", { msg: err.message || err.code }));
+      this._fail(this._t("error", { msg: err.message || err.code }));
     }
     setTimeout(() => this._load(), delay);
   }
@@ -432,7 +537,7 @@ class FacadeConductorPanel extends HTMLElement {
   }
 
   _modeHelp() {
-    return `<div class="helpbox">${MODES.map(
+    return `<div class="helpbox" id="mode-help">${MODES.map(
       (m) => `<p><b>${esc(this._t(`mode_${m}`))}:</b> ${esc(this._t(`mode_${m}_text`))}</p>`,
     ).join("")}</div>`;
   }
@@ -473,8 +578,8 @@ class FacadeConductorPanel extends HTMLElement {
       const id = this._section;
       const nav = groups
         .map(
-          ([g, ids]) => `<div class="grp">${esc(this._t(`grp_${g}`))}</div>
-            ${ids.map((s) => `<button class="room" data-sec="${s}" aria-current="${s === id}"><span>${sec[s].dot}${esc(this._t(`sec_${s}`))}</span></button>`).join("")}`,
+          ([g, ids]) => `<div class="nhead">${esc(this._t(`grp_${g}`))}</div>
+            ${ids.map((s) => `<button class="room sub" data-sec="${s}" aria-current="${s === id}"><span>${sec[s].dot}${esc(this._t(`sec_${s}`))}</span></button>`).join("")}`,
         )
         .join("");
       return `<div class="split">
@@ -1068,7 +1173,7 @@ class FacadeConductorPanel extends HTMLElement {
               )
               .join("")
           : "";
-        return `<button class="room" data-room="${esc(r.id)}" aria-expanded="${open}"><span class="rname">${esc(r.name)}</span><span class="muted">${esc(pct(r.position))}</span></button>${parts}`;
+        return `<button class="room nhead" data-room="${esc(r.id)}" aria-expanded="${open}"><span class="rname">${esc(r.name)}</span><span class="muted">${esc(pct(r.position))}</span></button>${parts}`;
       })
       .join("");
     const add = free.length
@@ -1236,7 +1341,8 @@ class FacadeConductorPanel extends HTMLElement {
       close();
       onPick(id);
     };
-    input.addEventListener("focus", () => (input.select(), draw()));
+    // nach Auswahl oder Neuzeichnen kommt der Fokus zurück, ohne die Liste wieder zu öffnen
+    input.addEventListener("focus", () => this._calmFocus || (input.select(), draw()));
     input.addEventListener("input", () => ((active = 0), draw()));
     input.addEventListener("keydown", (e) => {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -1261,6 +1367,8 @@ class FacadeConductorPanel extends HTMLElement {
     combo.querySelector(".combo-clear")?.addEventListener("click", () => {
       input.dataset.selected = "";
       input.value = "";
+      // der Knopf verschwindet mit der Auswahl; der Fokus bleibt im Feld
+      this._calm(input);
       onPick(null);
     });
   }
@@ -1365,6 +1473,8 @@ class FacadeConductorPanel extends HTMLElement {
     this._map = null;
     this._draft = {};
     this._coverFilter = "";
+    // die Felder heißen in jedem Raum gleich: ein Fehler samt Eingabe darf nicht in den nächsten Raum wandern
+    this._errors.clear();
   }
 
   _compassStop() {
@@ -1617,10 +1727,26 @@ class FacadeConductorPanel extends HTMLElement {
         this._service("select", "select_option", { entity_id: this._info.mode_entity, option: el.dataset.mode }, 300),
       ),
     );
+    // Fehler am Feld: zeigen und true, sonst einen alten Fehler dort löschen und false
+    const invalid = (el, text) => {
+      const sel = this._selector(el);
+      if (!text) {
+        if (this._errors.delete(sel)) this._showErrors();
+        return false;
+      }
+      this._errors.set(sel, { text, value: el.classList.contains("combo-input") ? undefined : el.value });
+      this._showErrors();
+      this._announce(el, text);
+      return true;
+    };
+    // mehrere Felder, die zusammen gespeichert werden: alle prüfen, damit jeder Fehler an seinem Feld steht
+    const invalidAny = (els, allowEmpty) => els.map((el) => invalid(el, this._check(el, allowEmpty))).includes(true);
+
     root.querySelector("[data-action=add]")?.addEventListener("click", async () => {
-      const area = root.getElementById("add-area").value;
-      if (!area) return;
-      const result = await this._call({ type: "facade_conductor/room/add", area });
+      const select = root.getElementById("add-area");
+      const area = select.value;
+      if (invalid(select, area ? null : this._t("err_pick_area"))) return;
+      const result = await this._call({ type: "facade_conductor/room/add", area }, undefined, "#add-area");
       if (result) {
         this._leaveRoom();
         this._room = result.id;
@@ -1634,24 +1760,41 @@ class FacadeConductorPanel extends HTMLElement {
       }
     });
 
-    const saveHouse = (changes) => {
+    const saveHouse = (changes, field = null) => {
       const { positions, ...rest } = changes;
       Object.assign(this._info.house, rest);
       if (positions) Object.assign(this._info.positions, positions);
-      return this._call({ type: "facade_conductor/house/update", changes });
+      return this._call({ type: "facade_conductor/house/update", changes }, undefined, field);
     };
     root.querySelectorAll("[data-house]").forEach((el) =>
       el.addEventListener("change", () => {
-        if (el.tagName === "SELECT") return saveHouse({ [el.dataset.house]: el.value || null });
-        if (el.value === "") return; // Pflichtfeld: leer heißt nichts ändern
-        if (el.dataset.time === undefined) return saveHouse({ [el.dataset.house]: Number(el.value) });
-        const time = parseTime(el.value);
-        if (!time) return this._flash(this._t("time_invalid"));
-        saveHouse({ [el.dataset.house]: `${time}:00` });
+        const key = el.dataset.house;
+        const field = this._selector(el);
+        if (el.tagName === "SELECT") return saveHouse({ [key]: el.value || null }, field);
+        // Pflichtfeld: leer wird nicht gespeichert, der Hinweis nennt den bisherigen Wert
+        const old = this._info.house[key];
+        if (invalid(el, this._check(el, false, el.dataset.time === undefined ? old : String(old ?? "").slice(0, 5)))) return;
+        if (el.dataset.time !== undefined) return saveHouse({ [key]: `${parseTime(el.value)}:00` }, field);
+        const value = Number(el.value);
+        // dunkel muss unter hell liegen, sonst wechselt der Tag ständig; der Server lehnt es sonst ohne Feldbezug ab
+        const lux = { ...this._info.house, [key]: value };
+        if (key === "lux_dark" || key === "lux_bright") {
+          // geprüft wird gegen den gespeicherten Nachbarn; dessen nie gespeicherte Eingabe samt Hinweis fällt weg
+          const other = key === "lux_dark" ? "lux_bright" : "lux_dark";
+          if (this._errors.delete(`#h-${other}`)) {
+            root.getElementById(`h-${other}`).value = this._info.house[other];
+            this._showErrors();
+          }
+          if (invalid(el, lux.lux_dark >= lux.lux_bright ? this._t("err_lux_order") : null)) return;
+        }
+        saveHouse({ [key]: value }, field);
       }),
     );
     root.querySelectorAll("[data-hpos]").forEach((el) =>
-      el.addEventListener("change", () => el.value !== "" && saveHouse({ positions: { [el.dataset.hpos]: Number(el.value) } })),
+      el.addEventListener("change", () => {
+        if (invalid(el, this._check(el, false, this._info.positions[el.dataset.hpos]))) return;
+        saveHouse({ positions: { [el.dataset.hpos]: Number(el.value) } }, this._selector(el));
+      }),
     );
 
     root.getElementById("l-enabled")?.addEventListener("change", (e) => saveHouse({ leave_enabled: e.target.checked }));
@@ -1674,11 +1817,11 @@ class FacadeConductorPanel extends HTMLElement {
       ),
     );
 
-    const save = (changes) => {
+    const save = (changes, field = null) => {
       // sofort übernehmen, sonst springt das Feld bis zum Nachladen auf den alten Wert
       const room = this._info.rooms.find((r) => r.id === this._room);
       room.data = { ...room.data, ...changes };
-      return this._call({ type: "facade_conductor/room/update", room_id: this._room, changes });
+      return this._call({ type: "facade_conductor/room/update", room_id: this._room, changes }, undefined, field);
     };
     root.querySelectorAll(".combo").forEach((combo) =>
       this._bindCombo(combo, (value) => {
@@ -1689,9 +1832,13 @@ class FacadeConductorPanel extends HTMLElement {
           this._draft = { ...this._draft, [key]: value, [field]: suggestStates(value || "") };
           const states = root.getElementById(key === "safety" ? "x-states" : "s-states");
           if (states) states.value = this._draft[field];
+          // Auswahl und Vorschlag kommen ohne input-Ereignis: die erledigten Hinweise hier räumen
+          if (value) this._errors.delete(`#${CSS.escape(combo.dataset.combo)}`);
+          if (states?.value) this._errors.delete(`#${states.id}`);
+          this._showErrors();
           return;
         }
-        (kind === "house" ? saveHouse : save)({ [key]: value });
+        (kind === "house" ? saveHouse : save)({ [key]: value }, `#${CSS.escape(combo.dataset.combo)}`);
       }),
     );
     root.getElementById("f-cover-filter")?.addEventListener("input", (e) => {
@@ -1701,29 +1848,45 @@ class FacadeConductorPanel extends HTMLElement {
     this._filterCovers();
     root.getElementById("s-states")?.addEventListener("input", (e) => (this._draft.states = e.target.value));
     root.getElementById("s-pos")?.addEventListener("input", (e) => (this._draft.position = e.target.value));
+    // Entwurf prüfen: jeder fehlende oder falsche Teil an seinem Feld; true heißt, er ist vollständig
+    const draftOk = (entityId, statesId, posIds, entity, states) =>
+      ![
+        invalid(root.getElementById(entityId), entity ? null : this._t("err_pick_entity")),
+        invalid(root.getElementById(statesId), states.length ? null : this._t("err_states")),
+        invalidAny(posIds.map((id) => root.getElementById(id)), true),
+      ].includes(true);
+    // Entwurf erst nach geglücktem Speichern leeren, sonst ist die Eingabe bei einem Fehler weg
+    const addDraft = async (saving) => {
+      const draft = this._draft;
+      this._draft = {};
+      if (!(await saving)) {
+        this._draft = draft;
+        this._render();
+      }
+    };
     root.querySelector("[data-action=sit-add]")?.addEventListener("click", () => {
       const states = splitList(this._draft.states);
-      if (!this._draft.situation || !states.length) return this._flash(this._t("situation_incomplete"));
+      if (!draftOk("s-entity", "s-states", ["s-pos"], this._draft.situation, states)) return;
       const room = this._info.rooms.find((r) => r.id === this._room);
       const position = num(this._draft.position);
       const entity = this._draft.situation;
-      this._draft = {};
-      save({ situations: [...(room.data.situations || []), { entity, states, position }] });
+      addDraft(save({ situations: [...(room.data.situations || []), { entity, states, position }] }));
     });
     root.getElementById("x-states")?.addEventListener("input", (e) => (this._draft.xstates = e.target.value));
     root.getElementById("x-home")?.addEventListener("input", (e) => (this._draft.home = e.target.value));
     root.getElementById("x-away")?.addEventListener("input", (e) => (this._draft.away = e.target.value));
     root.querySelector("[data-action=safety-add]")?.addEventListener("click", () => {
       const states = splitList(this._draft.xstates);
-      if (!this._draft.safety || !states.length) return this._flash(this._t("situation_incomplete"));
+      if (!draftOk("x-entity", "x-states", ["x-home", "x-away"], this._draft.safety, states)) return;
       const trigger = { entity: this._draft.safety, states, home: num(this._draft.home), away: num(this._draft.away) };
-      this._draft = {};
-      saveHouse({ safety: [...(this._info.house.safety || []), trigger] });
+      addDraft(saveHouse({ safety: [...(this._info.house.safety || []), trigger] }));
     });
     root.querySelectorAll("[data-safety-del]").forEach((el) =>
-      el.addEventListener("click", () =>
-        saveHouse({ safety: (this._info.house.safety || []).filter((_, i) => i !== Number(el.dataset.safetyDel)) }),
-      ),
+      el.addEventListener("click", () => {
+        // der Fokus bleibt auf „Entfernen“ der nächsten Zeile; war es die letzte, geht er zu „Hinzufügen“
+        this._fallback = "[data-action=safety-add]";
+        saveHouse({ safety: (this._info.house.safety || []).filter((_, i) => i !== Number(el.dataset.safetyDel)) });
+      }),
     );
     root.getElementById("f-wake-wait")?.addEventListener("change", (e) => save({ wake_wait: e.target.value === "1" }));
     root.querySelectorAll("[data-notify]").forEach((el) =>
@@ -1767,9 +1930,11 @@ class FacadeConductorPanel extends HTMLElement {
     root.getElementById("f-cooling-outside")?.addEventListener("change", (e) => save({ cooling_outside: e.target.checked }));
     root.querySelectorAll("[data-cover-dir]").forEach((el) =>
       el.addEventListener("change", () => {
+        const fields = [...root.querySelectorAll("[data-cover-dir]")];
+        if (invalidAny(fields, true)) return;
         const dirs = {};
-        root.querySelectorAll("[data-cover-dir]").forEach((i) => i.value !== "" && (dirs[i.dataset.coverDir] = Number(i.value)));
-        save({ cover_directions: dirs });
+        fields.forEach((i) => i.value !== "" && (dirs[i.dataset.coverDir] = Number(i.value)));
+        save({ cover_directions: dirs }, this._selector(el));
       }),
     );
     root.querySelectorAll("[data-group-level]").forEach((el) =>
@@ -1796,6 +1961,7 @@ class FacadeConductorPanel extends HTMLElement {
     root.querySelectorAll("[data-sit-del]").forEach((el) =>
       el.addEventListener("click", () => {
         const room = this._info.rooms.find((r) => r.id === this._room);
+        this._fallback = "[data-action=sit-add]";
         save({ situations: (room.data.situations || []).filter((_, i) => i !== Number(el.dataset.sitDel)) });
       }),
     );
@@ -1805,21 +1971,27 @@ class FacadeConductorPanel extends HTMLElement {
       ),
     );
     root.querySelectorAll("[data-field]").forEach((el) =>
-      el.addEventListener("change", () => save({ [el.dataset.field]: el.value || null })),
+      el.addEventListener("change", () => {
+        if (el.type === "number" && invalid(el, this._check(el, true))) return;
+        save({ [el.dataset.field]: el.value || null }, this._selector(el));
+      }),
     );
     root.querySelectorAll("[data-pause]").forEach((el) =>
       el.addEventListener("change", () => {
+        const fields = [...root.querySelectorAll("[data-pause]")];
+        if (invalidAny(fields, true)) return;
         const advanced = {};
-        root.querySelectorAll("[data-pause]").forEach((p) => (advanced[p.dataset.pause] = p.value ? parseTime(p.value) : null));
-        if (Object.values(advanced).includes(undefined)) return this._flash(this._t("time_invalid"));
-        save({ advanced });
+        fields.forEach((p) => (advanced[p.dataset.pause] = p.value ? parseTime(p.value) : null));
+        save({ advanced }, this._selector(el));
       }),
     );
     root.querySelectorAll("[data-pos]").forEach((el) =>
       el.addEventListener("change", () => {
+        const fields = [...root.querySelectorAll("[data-pos]")];
+        if (invalidAny(fields, true)) return;
         const positions = {};
-        root.querySelectorAll("[data-pos]").forEach((p) => (positions[p.dataset.pos] = num(p.value)));
-        save({ positions });
+        fields.forEach((p) => (positions[p.dataset.pos] = num(p.value)));
+        save({ positions }, this._selector(el));
       }),
     );
   }
@@ -1829,7 +2001,12 @@ const STYLE = `
   :host { display: block; min-height: 100vh; background: var(--primary-background-color); color: var(--primary-text-color); font-family: var(--paper-font-body1_-_font-family, Roboto, sans-serif); }
   .toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-height: 56px; padding: 4px 16px; background: var(--app-header-background-color, var(--primary-color)); color: var(--app-header-text-color, #fff); }
   .title { flex: 1; font-size: 20px; }
-  .seg { display: inline-flex; border: 1px solid currentColor; border-radius: 18px; overflow: hidden; }
+  /* Ecken im ganzen Panel: Karten 12px, Bedienelemente 8px, kleine Marken 6px; rund bleiben nur Statuspunkte */
+  /* flex: none: lieber über den Rand ragen als das „?“ abschneiden; schmal rücken die Knöpfe zusammen, damit 320px reichen */
+  .modebar { display: inline-flex; flex: none; border: 1px solid currentColor; border-radius: 8px; overflow: hidden; }
+  /* overflow: hidden schneidet einen Fokusring außen ab, darum nach innen */
+  .modebar button:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
+  .seg { display: inline-flex; }
   .seg button { font: inherit; font-size: 14px; display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; background: none; border: 0; border-left: 1px solid currentColor; color: inherit; cursor: pointer; opacity: .75; }
   .seg button:first-child { border-left: 0; }
   .seg button[aria-checked="true"] { background: rgba(255,255,255,.2); opacity: 1; font-weight: 500; }
@@ -1853,13 +2030,15 @@ const STYLE = `
   .s-title { font-size: 16px; font-weight: 500; }
   .s-sum { font-size: 14px; color: var(--secondary-text-color); }
   .s-body { display: flex; flex-direction: column; gap: 12px; padding: 0 16px 16px; }
-  .help { font: inherit; font-weight: 700; width: 32px; height: 32px; border-radius: 50%; border: 1px solid currentColor; background: none; color: inherit; cursor: pointer; }
+  .help { font: inherit; font-size: 14px; font-weight: 700; min-width: 36px; min-height: 36px; padding: 0 12px; border: 0; border-left: 1px solid currentColor; background: none; color: inherit; cursor: pointer; }
+  .help:hover, .help[aria-expanded="true"] { background: rgba(255,255,255,.2); }
+  @media (max-width: 400px) { .seg button { padding: 0 8px; gap: 6px; } .help { padding: 0 8px; min-width: 32px; } }
   .helpbox { background: var(--card-background-color); border-bottom: 1px solid var(--divider-color); padding: 4px 16px; font-size: 14px; }
   .helpbox p { margin: 8px 0; }
   .combo { position: relative; }
   /* border-box zählt den Rand mit: 42 px wie die übrigen Felder mit 40 px Inhalt und Rand */
   .combo input.combo-input { width: 100%; box-sizing: border-box; min-height: 42px; padding-right: 36px; }
-  .combo-clear { position: absolute; right: 4px; top: 4px; width: 32px; height: 32px; border: 0; border-radius: 50%; background: none; color: var(--secondary-text-color); font-size: 20px; cursor: pointer; }
+  .combo-clear { position: absolute; right: 4px; top: 4px; width: 32px; height: 32px; border: 0; border-radius: 8px; background: none; color: var(--secondary-text-color); font-size: 20px; cursor: pointer; }
   .combo-list { position: absolute; z-index: 5; left: 0; right: 0; top: 100%; margin: 2px 0 0; padding: 4px 0; list-style: none; max-height: 280px; overflow: auto; background: var(--card-background-color); border: 1px solid var(--divider-color); border-radius: 6px; box-shadow: 0 4px 12px rgba(0, 0, 0, .3); }
   .combo-list li { display: flex; flex-direction: column; gap: 2px; padding: 6px 12px; font-size: 14px; color: var(--primary-text-color); cursor: pointer; }
   .combo-list li[aria-selected="true"], .combo-list li[data-i]:hover { background: rgba(var(--rgb-primary-color, 3, 169, 244), .15); }
@@ -1873,13 +2052,13 @@ const STYLE = `
   .muted { color: var(--secondary-text-color); font-size: 14px; margin: 0; }
   .hint { background: rgba(255, 166, 0, .15); border-radius: 8px; padding: 10px 14px; font-size: 14px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
-  .btn2 { font: inherit; font-size: 14px; font-weight: 500; min-height: 36px; padding: 0 14px; border-radius: 18px; border: 1px solid var(--divider-color); background: none; color: var(--primary-text-color); cursor: pointer; }
+  .btn2 { font: inherit; font-size: 14px; font-weight: 500; min-height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--divider-color); background: none; color: var(--primary-text-color); cursor: pointer; }
   .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
   .row.start { justify-content: flex-start; }
   .big { font-size: 24px; }
   .bar { height: 6px; border-radius: 3px; background: var(--divider-color); overflow: hidden; }
   .bar span { display: block; height: 100%; background: var(--primary-color); }
-  .chip { font-size: 13px; font-weight: 500; padding: 4px 10px; border-radius: 14px; color: var(--c); border: 1px solid var(--c); }
+  .chip { font-size: 13px; font-weight: 500; padding: 4px 10px; border-radius: 6px; color: var(--c); border: 1px solid var(--c); }
   .split { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 16px; align-items: start; }
   @media (max-width: 760px) { .split { grid-template-columns: 1fr; } }
   .list { gap: 4px; padding: 8px; }
@@ -1894,13 +2073,13 @@ const STYLE = `
   .positions { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
   /* Eingabezeilen ohne Zustandszeile: Felder unten bündig, auch wenn eine Beschriftung umbricht */
   .positions.bottom { align-items: end; }
-  .btn { font: inherit; font-size: 14px; font-weight: 500; min-height: 40px; padding: 0 16px; border-radius: 20px; border: 0; background: var(--primary-color); color: var(--text-primary-color, #fff); cursor: pointer; }
+  .btn { font: inherit; font-size: 14px; font-weight: 500; min-height: 40px; padding: 0 16px; border-radius: 8px; border: 0; background: var(--primary-color); color: var(--text-primary-color, #fff); cursor: pointer; }
   .btn.danger { background: none; border: 1px solid var(--error-color, #db4437); color: var(--error-color, #db4437); }
   .sdot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; vertical-align: 1px; }
   .sdot.ok { background: var(--success-color, #43a047); } .sdot.unknown, .sdot.missing { background: var(--warning-color, #ffa600); }
   .sdot.down, .sdot.gone { background: var(--error-color, #db4437); } .sdot.off { background: var(--disabled-color, #bdbdbd); }
   .status { display: flex; flex-wrap: wrap; gap: 8px; }
-  .pill { font: inherit; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border-radius: 16px; border: 0; background: var(--secondary-background-color, rgba(127,127,127,.12)); color: var(--primary-text-color); --mdc-icon-size: 18px; }
+  .pill { font: inherit; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border-radius: 8px; border: 0; background: var(--secondary-background-color, rgba(127,127,127,.12)); color: var(--primary-text-color); --mdc-icon-size: 18px; }
   button.pill { cursor: pointer; }
   .pill.warn { background: rgba(255, 166, 0, .18); } .pill.bad { background: rgba(219, 68, 55, .18); }
   .feats { display: inline-flex; gap: 6px; color: var(--secondary-text-color); --mdc-icon-size: 20px; }
@@ -1910,8 +2089,8 @@ const STYLE = `
   .cstate { display: block; font-size: 13px; color: var(--secondary-text-color); margin-top: 2px; }
   .checks.open { max-height: none; }
   .checks label .cstate { display: inline; margin: 0 0 0 4px; }
-  .grp { font-size: 12px; color: var(--secondary-text-color); margin: 12px 12px 2px; }
-  .grp:first-child { margin-top: 4px; }
+  /* Gruppenköpfe der Seitenleisten (Räume, Einstellungen): Seitenhintergrund, also eine Stufe dunkler als die Karte */
+  .nhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px; border-radius: 8px; font-weight: 500; background: var(--primary-background-color, rgba(0, 0, 0, .12)); }
   .grp-h { margin: 8px 0 -8px; font-size: 14px; color: var(--secondary-text-color); }
   .alerts { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; border-radius: var(--ha-card-border-radius, 12px); background: rgba(219, 68, 55, .14); border: 1px solid rgba(219, 68, 55, .45); }
   .alerts h2 { font-size: 16px; margin: 0 0 4px; }
@@ -1919,11 +2098,12 @@ const STYLE = `
   .qhelp { font-size: 14px; }
   .qhelp summary { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; list-style: none; color: var(--secondary-text-color); }
   .qhelp summary::-webkit-details-marker { display: none; }
-  .qhelp .q { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid currentColor; font-size: 13px; font-weight: 500; }
+  .qhelp .q { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; border: 1px solid currentColor; font-size: 13px; font-weight: 500; }
   .qhelp[open] summary { color: var(--primary-text-color); }
   .qhelp p { margin: 4px 0 0 30px; }
-  .room.sub { min-height: 40px; padding-left: 28px; }
-  .room[aria-expanded="true"] .rname { font-weight: 500; }
+  .room.sub { position: relative; min-height: 40px; padding-left: 28px; }
+  /* feine Linie mitten in der Lücke zwischen zwei Unterpunkten, ab der Einrückung */
+  .room.sub + .room.sub::before { content: ""; position: absolute; left: 28px; right: 12px; top: -2px; border-top: 1px solid var(--divider-color); }
   .sdot.none { background: none; }
   .h2sub { font-size: inherit; font-weight: 400; }
   /* Raumseite: eine Karte rechts, ihre Abschnitte darin flach, durch Linien getrennt */
@@ -1936,7 +2116,7 @@ const STYLE = `
   .ename > span, .erole { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ename .muted { font-size: 12px; }
   .evalue { text-align: right; } .evalue.warn { color: var(--warning-color, #ffa600); }
-  .icon { width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 50%; background: none; color: var(--secondary-text-color); cursor: pointer; }
+  .icon { width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 8px; background: none; color: var(--secondary-text-color); cursor: pointer; }
   .icon:hover, .icon:focus-visible { background: rgba(127, 127, 127, .12); color: var(--primary-text-color); }
   /* schmal: Wert unter den Namen, sonst schneidet „nicht erreichbar“ den Namen ab */
   @media (max-width: 560px) { .emain { grid-template-columns: 16px minmax(0, 1fr); row-gap: 2px; } .erole { display: none; } .evalue { grid-column: 2; text-align: left; font-size: 13px; } }
@@ -1956,6 +2136,15 @@ const STYLE = `
   .key.mean { background: var(--primary-color); } .key.raw { height: 1px; background: var(--secondary-text-color); }
   .key.band { height: 10px; vertical-align: -1px; background: rgba(255, 166, 0, .3); } .key.mark { width: 1px; height: 12px; vertical-align: -2px; background: var(--primary-text-color); }
   .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #323232; color: #fff; padding: 12px 20px; border-radius: 8px; font-size: 14px; }
+  /* Meldebereiche bleiben im Baum (Live-Bereich), leer nehmen sie keinen Platz ein */
+  .toast:empty, .errbar:empty { padding: 0; }
+  .errbar { position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); box-sizing: border-box; display: flex; align-items: center; gap: 8px; background: #b71c1c; color: #fff; padding: 4px 4px 4px 16px; border-radius: 8px; font-size: 14px; }
+  .errbar .icon { color: inherit; font-size: 20px; }
+  .errbar .icon:hover, .errbar .icon:focus-visible { background: rgba(255, 255, 255, .2); }
+  .errbar .icon:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .ferr { display: block; margin-top: 4px; padding-left: 8px; border-left: 3px solid var(--error-color, #db4437); color: var(--primary-text-color); font-size: 13px; }
+  [aria-invalid="true"] { border-color: var(--error-color, #db4437) !important; }
 `;
 
 if (!customElements.get("facade-conductor-panel")) customElements.define("facade-conductor-panel", FacadeConductorPanel);
