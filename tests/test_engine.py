@@ -42,6 +42,9 @@ from facade_engine import (  # noqa: E402
     lagged_phase,
     rain_at_least,
     rain_in,
+    rain_in_step,
+    rain_in_why,
+    rain_min,
     vacation_offset,
     vacation_position,
     wet,
@@ -260,6 +263,13 @@ class Werkzeuge(unittest.TestCase):
         # Fenster ab 63600: jetzt reicht „dusk“ von 50000 als Anfang, der Start fällt weg
         self.assertEqual([e[0] for e in log.events], [50000, 80000, 100000, 150000])
 
+    def test_regenprotokoll_werte_und_raeume(self):
+        # Regen in mm/h mit zwei Stellen, Wind ohne Messung leer, dazu die Räume mit Schutz
+        log = DayLog(digits=2)
+        log.add(60, 0.014, None, [])
+        log.add(120, 2.456, 12.04, ["r1"])
+        self.assertEqual(log.points, [[60, 0.01, None, []], [120, 2.46, 12.04, ["r1"]]])
+
     def test_tagesprotokoll_uebersteht_neustart(self):
         log = DayLog()
         log.add(60, 5, 5)
@@ -358,12 +368,39 @@ class Werkzeuge(unittest.TestCase):
         self.assertFalse(rain_in(180, "180", "2"))  # windstill: Regen fällt senkrecht
         self.assertTrue(rain_in(180, None, None))  # ohne Messung im Zweifel schützen
 
+    def test_regen_warum(self):
+        self.assertEqual(rain_in_why(180, "195", "15"), (True, "blowing", 15))
+        self.assertEqual(rain_in_why(180, "280", "15"), (False, "direction", 100))
+        # Grenze des Kegels: 45° weht noch herein, 46° nicht mehr
+        self.assertEqual(rain_in_why(180, "225", "15"), (True, "blowing", 45))
+        self.assertEqual(rain_in_why(180, "226", "15"), (False, "direction", 46))
+        self.assertEqual(rain_in_why(180, "195", "4"), (False, "calm", None))  # Vorgabe 5 km/h
+        self.assertEqual(rain_in_why(180, "195", "4", wind_min=3), (True, "blowing", 15))
+        self.assertEqual(rain_in_why(180, "195", "12", wind_min=15), (False, "calm", None))
+        self.assertEqual(rain_in_why(None, "195", "15"), (True, "nodata", None))  # Fenster ohne Richtung
+        # Schwelle 0: Wind zählt nicht, auch von hinten
+        self.assertEqual(rain_in_why(180, "0", "20", wind_min=0), (True, "always", None))
+
+    def test_regen_nachlauf(self):
+        held, last = rain_in_step(None, False, 0)
+        self.assertFalse(held)
+        held, last = rain_in_step(last, True, 100)
+        self.assertTrue(held)  # sofort an
+        held, last = rain_in_step(last, False, 399)
+        self.assertTrue(held)  # ein Ausreißer zurück: noch 5 Minuten
+        held, last = rain_in_step(last, False, 400)
+        self.assertFalse(held)
+
     def test_regenstufen_und_trocken(self):
-        self.assertTrue(rain_at_least("0.4", "light"))
-        self.assertFalse(rain_at_least("0.4", "moderate"))
-        self.assertTrue(rain_at_least("2.5", "moderate"))
-        self.assertFalse(rain_at_least("9", "heavy"))
-        self.assertTrue(rain_at_least("on", "heavy"))
+        self.assertTrue(rain_at_least("0.4", rain_min(None, "light")))
+        self.assertFalse(rain_at_least("0.4", rain_min(None, "moderate")))
+        self.assertTrue(rain_at_least("2.5", rain_min(None, "moderate")))
+        self.assertFalse(rain_at_least("9", rain_min(None, "heavy")))
+        self.assertTrue(rain_at_least("on", rain_min(None, "heavy")))
+        # eigene Schwelle schlägt die alte Stufe
+        self.assertEqual(rain_min(1.5, "heavy"), 1.5)
+        self.assertTrue(rain_at_least("1.5", rain_min(1.5, "heavy")))
+        self.assertFalse(rain_at_least("1.4", rain_min(1.5, "light")))
         self.assertTrue(wet(0, 899))
         self.assertFalse(wet(0, 900))
         self.assertFalse(wet(None, 0))

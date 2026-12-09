@@ -227,11 +227,40 @@ class Einstellungsseite(unittest.TestCase):
 
     def test_tageslichtkurve_abruf_endet_mit_dem_panel(self):
         # eine Antwort, die erst nach dem Schließen kommt, darf keinen neuen Minutenabruf anstoßen
-        body = re.search(r"\n  async _loadDay\(\) \{.*?\n  \}\n", PANEL, re.S).group(0)
+        body = re.search(r"\n  async _loadLog\(kind\) \{.*?\n  \}\n", PANEL, re.S).group(0)
         self.assertRegex(body, r"if \(!box \|\| !this\.isConnected\) return;")
         self.assertLess(body.index("isConnected"), body.index("setTimeout"))
         # „jetzt“ nur mit einem Punkt aus den letzten 5 Minuten
         self.assertIn("d.points.at(-1)?.[0] > d.now - 300", PANEL)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js fehlt")
+    def test_regenkurve(self):
+        # zwei Stunden statt 24, sonst wird die Kommandozeile für Node zu lang
+        now, keep = 200000, 7200
+        start = now - keep
+        # Regen 0 bis 3 mm/h, Wind 12 km/h mit fünf Minuten ohne Messung, Schutz im Raum r1 von Minute 60 bis 90
+        points = [[t, 3 if 60 <= (t - start) // 60 < 100 else 0, None if 30 <= (t - start) // 60 < 35 else 12,
+                   ["r1"] if 60 <= (t - start) // 60 < 90 else []] for t in range(start, now, 60)]
+        data = {"points": points, "now": now, "keep": keep}
+        names = ["DAY", "spansOf", "RAIN", "lineSvg", "esc"]
+
+        def svg(i, cls, floor, thr):
+            opts = (f'{{i: {i}, cls: "{cls}", floor: {floor}, thr: {thr}, thrText: "S", title: "X", width: 720, '
+                    'time: (t) => String(t), hour: () => 1}')
+            return _node(names, f"lineSvg({json.dumps(data)}, {opts})")
+
+        rain, wind = svg(1, "rain", 1, 2.5), svg(2, "wind", 10, 5)
+        # genau ein hinterlegter Abschnitt, eine halbe Stunde breit: (720 - 48) / 4
+        rects = re.findall(r'<rect class="prot" x="([\d.]+)" y="\d+" width="([\d.]+)"', rain)
+        self.assertEqual(len(rects), 1)
+        self.assertAlmostEqual(float(rects[0][1]), 168, delta=0.2)
+        # Schwelle 2,5 bei Obergrenze 4 (die 1,5-fache Schwelle, aufgerundet)
+        bottom, top = 110, 8
+        y = float(re.search(r'class="thr rain"[^>]*y1="([\d.]+)"', rain).group(1))
+        self.assertAlmostEqual(y, bottom - 2.5 / 4 * (bottom - top), delta=0.2)
+        # Lücke ohne Windmessung: die Windlinie beginnt zweimal, die Regenlinie einmal
+        self.assertEqual(re.search(r'path class="wind" d="([^"]*)"', wind).group(1).count("M"), 2)
+        self.assertEqual(re.search(r'path class="rain" d="([^"]*)"', rain).group(1).count("M"), 1)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js fehlt")
     def test_tageslichtkurve_beschriftung_eng(self):
@@ -483,6 +512,12 @@ class Einstellungsseite(unittest.TestCase):
         used |= {f"alias_{g}" for g in _js_list("GROUPS")}
         used |= {f"msg_{e}{x}" for e in _js_list("EVENTS") for x in ("", "_long")}
         used |= {f"rain_{x}" for x in _const("RAIN_LEVEL_OPTIONS")}
+        # Gründe aus engine.rain_in_why und dem Takt im conductor.py
+        engine = (BASE / "engine.py").read_text(encoding="utf-8")
+        codes = set(re.findall(r"„(\w+)“", re.search(r"Gründe:(.*?)\"\"\"", engine, re.S).group(1)))
+        codes |= set(re.findall(r'why = "(\w+)"', (BASE / "conductor.py").read_text(encoding="utf-8")))
+        self.assertGreaterEqual(codes, {"always", "calm", "nodata", "direction", "blowing", "closed", "dry", "below", "hold"})
+        used |= {f"rain_why_{c}" for c in codes}
         used |= {f"grp_{g}" for g in _section_groups()}
         used |= {f"part_{p}" for p in _js_list("ROOM_PARTS")}
         used |= {f"src_{s}" for s in ("unknown", "down", "gone", "missing")}

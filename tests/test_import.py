@@ -96,14 +96,18 @@ class ImportOhneHomeAssistant(unittest.TestCase):
         hass = types.SimpleNamespace(data={})
         self.assertIs(conductor.daylog_store(hass, "a"), conductor.daylog_store(hass, "a"))
         self.assertIsNot(conductor.daylog_store(hass, "a"), conductor.daylog_store(hass, "b"))
+        self.assertIsNot(conductor.daylog_store(hass, "a"), conductor.daylog_store(hass, "a", "rain"))
         self.assertIn("daylog", conductor.KEEP_HOUSE)
+        self.assertIn("rainlog", conductor.KEEP_HOUSE)
 
     def test_entfernen_raeumt_tageslicht_und_merkzustand(self):
         integration = importlib.import_module("custom_components.facade_conductor")
-        store = mock.AsyncMock()
-        hass = types.SimpleNamespace(data={"facade_conductor": {"kept": {"house": {}}, "daylog_stores": {"e1": store}}})
+        day, rain = mock.AsyncMock(), mock.AsyncMock()
+        stores = {("e1", "daylight"): day, ("e1", "rain"): rain}
+        hass = types.SimpleNamespace(data={"facade_conductor": {"kept": {"house": {}}, "daylog_stores": stores}})
         asyncio.run(integration.async_remove_entry(hass, types.SimpleNamespace(entry_id="e1")))
-        store.async_remove.assert_awaited_once()
+        day.async_remove.assert_awaited_once()
+        rain.async_remove.assert_awaited_once()
         self.assertEqual(hass.data["facade_conductor"], {"daylog_stores": {}})
 
 

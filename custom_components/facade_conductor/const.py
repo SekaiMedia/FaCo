@@ -29,6 +29,8 @@ CONF_ANNOUNCE_SAFETY = "announce_safety"
 CONF_OUTDOOR_TEMP = "outdoor_temp"
 CONF_RAIN_SENSOR = "rain_sensor"
 CONF_RAIN_LEVEL = "rain_level"
+CONF_RAIN_MIN = "rain_min"  # mm/h; leer heißt: Schwelle aus der alten Stufe
+CONF_WIND_MIN = "wind_min"  # km/h, ab der Regen hereinweht
 CONF_OUTDOOR_HUMIDITY = "outdoor_humidity"
 CONF_COLD_BELOW = "cold_below"
 CONF_ALARM_PANEL = "alarm_panel"
@@ -106,6 +108,8 @@ DEFAULTS = {
     CONF_RAIN_SENSOR: None,
     # gekippt erst ab mäßigem Regen; ganz offene Fenster schützen schon bei leichtem
     CONF_RAIN_LEVEL: "moderate",
+    CONF_RAIN_MIN: None,
+    CONF_WIND_MIN: 5,
     CONF_OUTDOOR_HUMIDITY: None,
     CONF_COLD_BELOW: 12,
     CONF_ALARM_PANEL: None,

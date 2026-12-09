@@ -47,12 +47,14 @@ from .const import (
     CONF_OUTDOOR_TEMP,
     CONF_POSITIONS,
     CONF_RAIN_LEVEL,
+    CONF_RAIN_MIN,
     CONF_RAIN_SENSOR,
     CONF_SLAT_TILT,
     CONF_VACATION_AFTER,
     CONF_WIND_DIRECTION,
     CONF_WIND_GUST,
     CONF_WIND_LIMIT,
+    CONF_WIND_MIN,
     CONF_WIND_SPEED,
     CONF_REST_MINUTES,
     CONF_SAFETY,
@@ -145,6 +147,8 @@ HOUSE_CHANGES = vol.Schema(
         vol.Optional(CONF_OUTDOOR_TEMP): vol.Any(None, cv.entity_domain("sensor")),
         vol.Optional(CONF_RAIN_SENSOR): vol.Any(None, cv.entity_domain(["sensor", "binary_sensor"])),
         vol.Optional(CONF_RAIN_LEVEL): vol.In(RAIN_LEVEL_OPTIONS),
+        vol.Optional(CONF_RAIN_MIN): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0.01, max=50))),
+        vol.Optional(CONF_WIND_MIN): vol.All(vol.Coerce(float), vol.Range(min=0, max=30)),
         vol.Optional(CONF_OUTDOOR_HUMIDITY): vol.Any(None, cv.entity_domain("sensor")),
         vol.Optional(CONF_COLD_BELOW): vol.All(vol.Coerce(float), vol.Range(min=0, max=25)),
         vol.Optional(CONF_ALARM_PANEL): vol.Any(None, cv.entity_domain("alarm_control_panel")),
@@ -238,6 +242,9 @@ def ws_info(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
                 "mold": room.mold if room else None,
                 "humidity_spot": round(room.humidity_spot) if room and room.humidity_spot is not None else None,
                 "advice": room.advice if room else None,
+                # warum Regenschutz oder nicht: Grund und Abweichung, die Messwerte stehen beim Haus
+                "rain": room.rain_why if room else None,
+                "facing": room.facing if room else None,
                 "entities": sorted(own.get(sub.subentry_id, [])),
                 "reason_entity": ent_reg.async_get_entity_id("sensor", DOMAIN, f"{sub.subentry_id}_reason"),
                 "manual_entity": ent_reg.async_get_entity_id("switch", DOMAIN, f"{sub.subentry_id}_manual"),
@@ -252,11 +259,13 @@ def ws_info(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
             "frost": conductor.frost,
             "wind": conductor.wind,
             "vacation": conductor.vacation,
+            "rain_now": conductor.rain_now,
             # für die Fehlerbox der Übersicht; Frost, Sturm und Betriebsart stehen schon oben
             "unreachable": conductor.messages.unreachable,
             "safety": conductor.safety_active,
             "vacation_entity": ent_reg.async_get_entity_id("switch", DOMAIN, f"{entry.entry_id}_vacation"),
-            "house": {k: conductor.house.get(k) for k in HOUSE_KEYS},
+            # die Regenschwelle, die gerade gilt: ohne eigenen Wert die der alten Stufe
+            "house": {**{k: conductor.house.get(k) for k in HOUSE_KEYS}, CONF_RAIN_MIN: conductor.rain_min},
             "positions": {k: int(v) for k, v in {**DEFAULT_POSITIONS, **conductor.house.get(CONF_POSITIONS, {})}.items()},
             "rooms": sorted(rooms, key=lambda r: r["name"].casefold()),
             # alle Personen, auch ausgeschlossene, damit man sie wieder einschalten kann
@@ -268,16 +277,20 @@ def ws_info(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
     )
 
 
-@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/daylight"})
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/daylight", vol.Optional("log", default="daylight"): vol.In(["daylight", "rain"])}
+)
 @websocket_api.require_admin
 @callback
 def ws_daylight(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
-    """Tageslicht der letzten 24 Stunden, getrennt von info: 1440 Punkte gehören nicht in jedes Nachladen."""
+    """Tageslicht oder Regen und Wind der letzten 24 Stunden, getrennt von info: 1440 Punkte gehören nicht
+    in jedes Nachladen."""
     if (entry := _entry(hass, connection, msg)) is None:
         return
     conductor = entry.runtime_data
+    log = conductor.rainlog if msg["log"] == "rain" else conductor.daylog
     now = dt_util.utcnow().timestamp()
-    connection.send_result(msg["id"], {**conductor.daylog.dump(now), "now": now, "keep": conductor.daylog.keep})
+    connection.send_result(msg["id"], {**log.dump(now), "now": now, "keep": log.keep})
 
 
 def _voice(hass: HomeAssistant, entry: ConfigEntry) -> list[dict[str, Any]]:

@@ -224,13 +224,20 @@ def warm_step(
 FROST_RAIN_WITHIN = 12 * 3600
 RAIN_LEVELS = {"light": 0.01, "moderate": 2.5, "heavy": 10}  # mm pro Stunde, Stufen des Wetterdienstes
 RAIN_DRY_AFTER = 900
-WIND_CALM = 5  # km/h, darunter fällt Regen senkrecht
+WIND_CALM = 5  # km/h, darunter fällt Regen senkrecht; Vorgabe für „Regen weht herein ab“
 WIND_CALM_AFTER = 600
+RAIN_IN_CONE = 45  # Grad neben der Fensterrichtung, aus denen Regen noch hereinweht
+RAIN_IN_HOLD = 300  # „weht herein“ gilt noch 5 Minuten nach dem letzten Mal, sonst flattert der Schutz
 
 
-def rain_at_least(state: str | None, level: str) -> bool:
-    """Regnet es mindestens so stark? Ein Regenschalter zählt für jede Stufe."""
-    return state == "on" or at_least(state, RAIN_LEVELS[level])
+def rain_min(stored: float | None, level: str) -> float:
+    """Schwelle in mm/h: eigener Wert, sonst die alte Stufe."""
+    return float(stored) if stored is not None else RAIN_LEVELS[level]
+
+
+def rain_at_least(state: str | None, minimum: float) -> bool:
+    """Regnet es mindestens so stark? Ein Regenschalter zählt für jede Schwelle."""
+    return state == "on" or at_least(state, minimum)
 
 
 def wet(last_rain: float | None, now: float) -> bool:
@@ -238,18 +245,38 @@ def wet(last_rain: float | None, now: float) -> bool:
     return last_rain is not None and now - last_rain < RAIN_DRY_AFTER
 
 
-def rain_in(facing: float | None, wind_from: str | None, speed: str | None) -> bool:
+def rain_in_why(
+    facing: float | None, wind_from: str | None, speed: str | None, wind_min: float = WIND_CALM
+) -> tuple[bool, str, float | None]:
+    """Weht der Regen ins Fenster, und warum? Gibt (ja/nein, Grund, Abweichung in Grad) zurück.
+
+    Gründe: „always“ Schwelle 0, der Wind zählt nicht; „calm“ Wind unter der Schwelle; „nodata“ Richtung
+    oder Messung fehlt (im Zweifel ja); „direction“ Wind von der Seite oder von hinten; „blowing“ weht herein.
+    """
+    if wind_min <= 0:
+        return True, "always", None
+    try:
+        if float(speed) < wind_min:
+            return False, "calm", None
+        diff = abs((float(wind_from) - facing + 180) % 360 - 180)
+    except (TypeError, ValueError):
+        return True, "nodata", None
+    return diff <= RAIN_IN_CONE, "blowing" if diff <= RAIN_IN_CONE else "direction", round(diff)
+
+
+def rain_in(facing: float | None, wind_from: str | None, speed: str | None, wind_min: float = WIND_CALM) -> bool:
     """Weht der Regen ins Fenster? Wind aus der Richtung, in die das Fenster zeigt, bis 45° daneben.
 
     Ohne Richtung oder Windmessung im Zweifel ja, bei Windstille fällt er senkrecht.
     """
-    try:
-        if float(speed) < WIND_CALM:
-            return False
-        diff = abs((float(wind_from) - facing + 180) % 360 - 180)
-    except (TypeError, ValueError):
-        return True
-    return diff <= 45
+    return rain_in_why(facing, wind_from, speed, wind_min)[0]
+
+
+def rain_in_step(last_in: float | None, blowing: bool, now: float) -> tuple[bool, float | None]:
+    """Sofort an, aus erst 5 Minuten nach dem letzten „weht herein“. Gibt (weht herein, letztes Mal) zurück."""
+    if blowing:
+        last_in = now
+    return last_in is not None and now - last_in < RAIN_IN_HOLD, last_in
 
 
 def wind_step(last_strong: float | None, gust: str | None, limit: float, now: float) -> tuple[bool, float | None]:
@@ -719,9 +746,9 @@ class DayLog:
     Fenster bleibt einer, sonst wüsste die Kurve nicht, in welcher Phase sie beginnt.
     """
 
-    def __init__(self, keep: float = 86400, step: float = 60, save_every: float = 600) -> None:
-        self.keep, self.step, self.save_every = keep, step, save_every
-        self.points: list[list[float]] = []  # [Minute, Messwert, Mittel]
+    def __init__(self, keep: float = 86400, step: float = 60, save_every: float = 600, digits: int = 1) -> None:
+        self.keep, self.step, self.save_every, self.digits = keep, step, save_every, digits
+        self.points: list[list[Any]] = []  # [Minute, Werte …]; Tageslicht: Messwert, Mittel
         self.events: list[list[Any]] = []  # [Zeit, Phase, Ursache: „light“, „time“ oder „start“]
         self.loaded = False  # von der Platte geholt; ein Neuladen gibt das weiter
         self._saved: float | None = None
@@ -734,11 +761,11 @@ class DayLog:
         self._saved = now
         return True
 
-    def add(self, now: float, value: float, mean: float) -> bool:
-        """Messwert ablegen, je Minute zählt der letzte. True, wenn eine neue Minute begann."""
+    def add(self, now: float, *values: Any) -> bool:
+        """Werte ablegen, je Minute zählt der letzte. True, wenn eine neue Minute begann."""
         slot = now - now % self.step
         new = not self.points or self.points[-1][0] != slot
-        point = [slot, round(value, 1), round(mean, 1)]
+        point = [slot, *(round(v, self.digits) if isinstance(v, float | int) and not isinstance(v, bool) else v for v in values)]
         if new:
             self.points.append(point)
         else:

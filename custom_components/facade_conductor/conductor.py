@@ -48,12 +48,14 @@ from .const import (
     CONF_OUTDOOR_TEMP,
     CONF_POSITIONS,
     CONF_RAIN_LEVEL,
+    CONF_RAIN_MIN,
     CONF_RAIN_SENSOR,
     CONF_SLAT_TILT,
     CONF_VACATION_AFTER,
     CONF_WIND_DIRECTION,
     CONF_WIND_GUST,
     CONF_WIND_LIMIT,
+    CONF_WIND_MIN,
     CONF_WIND_SPEED,
     CONF_REST_MINUTES,
     CONF_SAFETY,
@@ -114,7 +116,9 @@ from .engine import (
     next_change,
     phase_for,
     rain_at_least,
-    rain_in,
+    rain_in_step,
+    rain_in_why,
+    rain_min,
     rain_protect,
     raining,
     safety_trigger,
@@ -144,21 +148,22 @@ SUN = "sun.sun"
 # Speichern im Panel lädt die Integration neu. Was der Takt sich gemerkt hat, soll das überstehen:
 # sonst endet der Handbetrieb, ein gefrorener Rollladen fährt, ein geweckter Raum schließt wieder.
 KEEP_HOUSE = ("phase", "_phase_changed", "frost", "_last_rain", "_last_heavy", "wind", "_last_strong",
-              "_away_since", "_log", "_tilt_sent", "_armed", "external_alarm", "daylog")
-KEEP_ROOM = ("manual", "manual_hold", "last_auto_move", "woken_until", "rain_warned", "vacation_phase", "warm",
+              "_away_since", "_log", "_tilt_sent", "_armed", "external_alarm", "daylog", "rainlog")
+KEEP_ROOM = ("manual", "manual_hold", "last_auto_move", "woken_until", "rain_warned", "last_rain_in", "vacation_phase", "warm",
              "last_asleep", "situation", "held", "window_since", "window_unsure_since", "heating_pause", "hinted",
              "humid_since", "mold_high",
              "mold_day")
-def daylog_store(hass: HomeAssistant, entry_id: str) -> Store:
-    """Ablage der Tageslichtkurve: übersteht einen Neustart, auch wenn der Recorder den Sensor nicht aufzeichnet.
+def daylog_store(hass: HomeAssistant, entry_id: str, kind: str = "daylight") -> Store:
+    """Ablage einer Kurve (Tageslicht, Regen und Wind): übersteht einen Neustart, auch wenn der Recorder
+    die Sensoren nicht aufzeichnet.
 
-    Eine Instanz je Eintrag über alle Neuladen hinweg: Löschen beim Entfernen erreicht so auch ein noch
-    ausstehendes Schreiben, das sonst die Datei gleich wieder anlegte.
+    Eine Instanz je Eintrag und Kurve über alle Neuladen hinweg: Löschen beim Entfernen erreicht so auch ein
+    noch ausstehendes Schreiben, das sonst die Datei gleich wieder anlegte.
     """
     stores = hass.data.setdefault(DOMAIN, {}).setdefault("daylog_stores", {})
-    if entry_id not in stores:
-        stores[entry_id] = Store(hass, 1, f"{DOMAIN}.daylight.{entry_id}")
-    return stores[entry_id]
+    if (entry_id, kind) not in stores:
+        stores[(entry_id, kind)] = Store(hass, 1, f"{DOMAIN}.{kind}.{entry_id}")
+    return stores[(entry_id, kind)]
 
 
 HUMID_ABOVE = 65
@@ -213,6 +218,8 @@ class Room:
     cover_azimuth: dict[str, tuple[float, float]] = field(default_factory=dict)  # Eckzimmer
     facing: float | None = None  # Blickrichtung des Fensters in Grad, für Regen
     rain_warned: bool = False  # Regen auf offene Tür schon gemeldet
+    last_rain_in: float | None = None  # zuletzt „Regen weht herein“, für den Nachlauf
+    rain_why: dict[str, Any] | None = None  # warum Regenschutz oder nicht, für den Satz im Panel
     door: bool | None = None  # Tür mit Aussperrschutz; None: nach der Geräteklasse des Kontakts
     vacation_phase: Phase | None = None
     wake_sensor: str | None = None
@@ -241,6 +248,11 @@ class Conductor:
         self._lux = LuxFilter(house[CONF_LUX_DARK], house[CONF_LUX_BRIGHT])
         self.daylog = DayLog()
         self._daylog_store = daylog_store(hass, entry.entry_id)
+        # Regen, Wind und geschützte Räume je Minute; Regen in mm/h braucht zwei Nachkommastellen
+        self.rainlog = DayLog(digits=2)
+        self._rainlog_store = daylog_store(hass, entry.entry_id, "rain")
+        self.rain_min = rain_min(house.get(CONF_RAIN_MIN), house[CONF_RAIN_LEVEL])
+        self.rain_now: dict[str, float | None] = {}
         self.frost = False
         # shortcut: Regen nur seit dem Start gemerkt; nach einem Neustart greift Frostschutz erst beim nächsten Regen
         self._last_rain: float | None = None
@@ -333,6 +345,10 @@ class Conductor:
             if data := await self._daylog_store.async_load():
                 self.daylog.load(data, dt_util.utcnow().timestamp())
             self.daylog.loaded = True
+        if not self.rainlog.loaded:
+            if data := await self._rainlog_store.async_load():
+                self.rainlog.load(data, dt_util.utcnow().timestamp())
+            self.rainlog.loaded = True
         # Personen zählen für „jemand zu Hause“ bei der Sicherheit
         watched = [SUN, *(t["entity"] for t in self.safety), *(self.leave.persons if self.safety else [])]
         weather = (CONF_LUX_SENSOR, CONF_OUTDOOR_TEMP, CONF_RAIN_SENSOR, CONF_WIND_DIRECTION, CONF_WIND_SPEED, CONF_WIND_GUST)
@@ -556,6 +572,10 @@ class Conductor:
         if self.daylog.loaded and self.daylog.save_due(dt_util.utcnow().timestamp()):
             self._daylog_store.async_delay_save(self.daylog.dump)
 
+    def _save_rainlog(self) -> None:
+        if self.rainlog.loaded and self.rainlog.save_due(dt_util.utcnow().timestamp()):
+            self._rainlog_store.async_delay_save(self.rainlog.dump)
+
     def _window(self, room: Room) -> Window:
         tilt = self._value(room.tilt_sensor) if room.tilt_sensor else None
         return window_state(self._value(room.window_sensor), tilt, room.window_means)
@@ -674,7 +694,7 @@ class Conductor:
         if raining(self._value(self.house.get(CONF_RAIN_SENSOR))):
             self._last_rain = stamp
         self.frost = frost_step(self.frost, self._value(self.house.get(CONF_OUTDOOR_TEMP)), self._last_rain, stamp)
-        if rain_at_least(self._value(self.house.get(CONF_RAIN_SENSOR)), self.house[CONF_RAIN_LEVEL]):
+        if rain_at_least(self._value(self.house.get(CONF_RAIN_SENSOR)), self.rain_min):
             self._last_heavy = stamp
         light_wet, level_wet = wet(self._last_rain, stamp), wet(self._last_heavy, stamp)
         outside_t = self._number(self.house.get(CONF_OUTDOOR_TEMP))
@@ -712,7 +732,18 @@ class Conductor:
                 wind=self.wind and any(self._blind(c) for c in room.covers),
             )
             window = room.state.window
-            raining_in = rain_protect(window, light_wet, level_wet, rain_in(room.facing, wind_from, wind_speed))
+            blowing, why, diff = rain_in_why(room.facing, wind_from, wind_speed, float(self.house[CONF_WIND_MIN]))
+            held, room.last_rain_in = rain_in_step(room.last_rain_in, blowing and light_wet, stamp)
+            raining_in = rain_protect(window, light_wet, level_wet, blowing or held)
+            if window is Window.CLOSED:
+                why = "closed"
+            elif not light_wet:
+                why = "dry"
+            elif window is not Window.OPEN and not level_wet:
+                why = "below"
+            elif held and not blowing:
+                why = "hold"
+            room.rain_why = {"code": why, "diff": diff, "protect": raining_in}
             if not room.state.door:
                 room.state = replace(room.state, rain=raining_in)
             # Türen fahren nicht auf den Regenspalt; ganz offene Fenster und Räume ohne Rollladen melden
@@ -774,6 +805,17 @@ class Conductor:
             names = [self._name(r.window_sensor) for r in self.rooms if r.state and r.state.window is not Window.CLOSED]
             if names:
                 self._task(self.messages.async_alarm(names))
+        if rain_sensor := self.house.get(CONF_RAIN_SENSOR):
+            # Kurve im Panel: Regen in mm/h (ein Regenschalter hat keinen), Wind in km/h, Räume mit Schutz
+            try:
+                wind_value = float(wind_speed)
+            except (TypeError, ValueError):
+                wind_value = None
+            protected = [r.subentry_id for r in self.rooms if r.rain_why and r.rain_why["protect"]]
+            # die Messwerte zum Satz je Raum im Panel
+            self.rain_now = {"rain": self._number(rain_sensor), "wind": wind_value, "from": self._number(self.house.get(CONF_WIND_DIRECTION))}
+            self.rainlog.add(now.timestamp(), self._number(rain_sensor), wind_value, protected)
+            self._save_rainlog()
         # ein Befehl kam nach 60 s nicht an: einmal nachsenden
         for position, entity_ids in batch(retries, {}).items():
             await self.hass.services.async_call(

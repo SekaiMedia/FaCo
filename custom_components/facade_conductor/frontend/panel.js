@@ -128,6 +128,51 @@ const daylightSvg = (d, o) => {
     ${marks.join("")}
   </svg>`;
 };
+// Kurven im Panel und das Feld, in das sie gezeichnet werden
+const LOGS = { daylight: "daychart", rain: "rainchart" };
+// zusammenhängende Minuten, in denen hit gilt, als [von, bis]
+const spansOf = (pts, hit) => {
+  const out = [];
+  for (const p of pts) {
+    if (!hit(p)) continue;
+    const last = out.at(-1);
+    if (last && p[0] - last[1] < 30) last[1] = p[0] + 60;
+    else out.push([p[0], p[0] + 60]);
+  }
+  return out;
+};
+// Regen- oder Windkurve: linear mit gestrichelter Schwelle, hinterlegt, solange ein Raum Regenschutz hatte.
+// d: Antwort von facade_conductor/daylight mit log "rain", Punkte [Zeit, Regen, Wind, Räume mit Schutz]
+const RAIN = { h: 130, left: 40, right: 8, top: 8, bottom: 20 };
+const lineSvg = (d, o) => {
+  const w = o.width || DAY.w;
+  const start = d.now - d.keep;
+  const pts = d.points.filter((p) => p[0] >= start);
+  const bottom = RAIN.h - RAIN.bottom;
+  const r = (n) => Math.round(n * 10) / 10;
+  const x = (t) => r(RAIN.left + ((t - start) / d.keep) * (w - RAIN.left - RAIN.right));
+  const top = Math.ceil(Math.max(o.floor, o.thr * 1.5, ...pts.map((p) => p[o.i] ?? 0)));
+  const y = (v) => r(bottom - (v / top) * (bottom - RAIN.top));
+  // fehlt ein Wert oder mehr als drei Minuten, bleibt eine Lücke
+  const line = pts
+    .map((p, k) => (p[o.i] == null ? "" : `${k && pts[k - 1][o.i] != null && p[0] - pts[k - 1][0] <= 180 ? "L" : "M"}${x(p[0])} ${y(p[o.i])}`))
+    .join("");
+  const shade = spansOf(pts, (p) => p[3]?.length).map(
+    ([a, b]) => `<rect class="prot" x="${x(a)}" y="${RAIN.top}" width="${r(x(Math.min(b, d.now)) - x(a))}" height="${bottom - RAIN.top}"/>`,
+  );
+  const end = w - RAIN.right;
+  const grid = [0, top].map((v) => `<line class="grid" x1="${RAIN.left}" x2="${end}" y1="${y(v)}" y2="${y(v)}"/>
+    <text x="${RAIN.left - 4}" y="${y(v) + 4}" text-anchor="end">${v}</text>`);
+  for (let t = Math.ceil(start / 3600) * 3600; t < d.now; t += 3600) {
+    if (o.hour(t) % 6 === 0) grid.push(`<text x="${x(t)}" y="${RAIN.h - 5}" text-anchor="middle">${esc(o.time(t))}</text>`);
+  }
+  return `<svg class="daysvg rainsvg" viewBox="0 0 ${w} ${RAIN.h}" role="img" aria-label="${esc(o.title)}">
+    ${shade.join("")}${grid.join("")}
+    <line class="thr ${o.cls}" x1="${RAIN.left}" x2="${end}" y1="${y(o.thr)}" y2="${y(o.thr)}"/>
+    <text x="${end}" y="${y(o.thr) - 4}" text-anchor="end">${esc(o.thrText)}</text>
+    <path class="${o.cls}" d="${line}"/>
+  </svg>`;
+};
 const GROUPS = ["house", "floor", "room"];
 const EVENTS = ["unreachable", "manual", "safety", "rain", "window", "alarm", "climate"];
 const MODES = ["off", "dry_run", "auto"];
@@ -264,7 +309,7 @@ class FacadeConductorPanel extends HTMLElement {
 
   disconnectedCallback() {
     clearTimeout(this._timer);
-    clearTimeout(this._dayTimer);
+    Object.values(this._logs || {}).forEach((l) => clearTimeout(l.timer));
     this._timer = null;
     this._compassStop();
   }
@@ -815,14 +860,10 @@ class FacadeConductorPanel extends HTMLElement {
 
   // Kurve der letzten 24 Stunden; die Punkte kommen getrennt von info, siehe _loadDay
   _dayChart() {
-    const d = this._day;
+    const d = this._logs?.daylight?.data;
     if (!d) return "";
     const h = this._info.house;
-    const lang = this._hass.locale?.language || this._hass.language || "en";
-    const timeZone = this._hass.locale?.time_zone === "server" ? this._hass.config.time_zone : undefined;
-    const clock = new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone });
-    const hourOf = new Intl.DateTimeFormat("en", { hour: "numeric", hourCycle: "h23", timeZone });
-    const time = (t) => clock.format(new Date(t * 1000));
+    const { time, hour } = this._clock();
     const label = Object.fromEntries(["day", "dusk", "night"].map((p) => [p, this._t(`phase_${p}`)]));
     // „jetzt“ nur mit einem frischen Punkt; meldet der Sensor seit Stunden nichts, steht dort kein alter Wert
     const last = d.points.at(-1)?.[0] > d.now - 300 ? d.points.at(-1) : null;
@@ -844,42 +885,103 @@ class FacadeConductorPanel extends HTMLElement {
       label,
       pos: this._info.positions,
       time,
-      hour: (t) => Number(hourOf.format(new Date(t * 1000))),
+      hour,
     });
     const key = (cls, text) => `<span><i class="key ${cls}"></i>${esc(this._t(text))}</span>`;
     return `${head}${svg}<div class="legend">${key("mean", "day_mean")}${key("raw", "day_raw")}${key("band", "day_band")}${key("mark", "day_marks")}</div>`;
   }
 
-  async _loadDay() {
-    if (this._dayLoading) return; // jedes Neuzeichnen fragt, die Antwort kommt nur einmal
-    this._dayLoading = true;
-    clearTimeout(this._dayTimer);
+  // Kurve holen (Tageslicht oder Regen und Wind), danach jede Minute neu, solange sie zu sehen ist
+  async _loadLog(kind) {
+    const l = ((this._logs ??= {})[kind] ??= {});
+    if (l.loading) return; // jedes Neuzeichnen fragt, die Antwort kommt nur einmal
+    l.loading = true;
+    clearTimeout(l.timer);
     try {
-      this._day = await this._hass.callWS({ type: "facade_conductor/daylight" });
-      this._dayAt = Date.now();
+      l.data = await this._hass.callWS({ type: "facade_conductor/daylight", log: kind });
+      l.at = Date.now();
     } catch (err) {
       return; // ohne Kurve weiter; der nächste Aufruf der Seite versucht es erneut
     } finally {
-      this._dayLoading = false;
+      l.loading = false;
     }
-    const box = this.shadowRoot.getElementById("daychart");
+    const box = this.shadowRoot.getElementById(LOGS[kind]);
     // Panel inzwischen geschlossen: keinen neuen Abruf anstoßen, den niemand mehr beendet
     if (!box || !this.isConnected) return;
     // nur die Kurve tauschen: ein ganzes Neuzeichnen nähme eine laufende Eingabe mit
-    box.innerHTML = this._dayChart();
-    this._dayTimer = setTimeout(() => this.shadowRoot.getElementById("daychart") && this._loadDay(), 60000);
+    box.innerHTML = kind === "rain" ? this._rainChart() : this._dayChart();
+    l.timer = setTimeout(() => this.shadowRoot.getElementById(LOGS[kind]) && this._loadLog(kind), 60000);
+  }
+
+  // Uhrzeit in der Zeitzone, die Home Assistant für den Nutzer einstellt
+  _clock() {
+    const lang = this._hass.locale?.language || this._hass.language || "en";
+    const timeZone = this._hass.locale?.time_zone === "server" ? this._hass.config.time_zone : undefined;
+    const clock = new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone });
+    const hourOf = new Intl.DateTimeFormat("en", { hour: "numeric", hourCycle: "h23", timeZone });
+    return { time: (t) => clock.format(new Date(t * 1000)), hour: (t) => Number(hourOf.format(new Date(t * 1000))) };
+  }
+
+  // Satz je Raum: warum gerade Regenschutz oder nicht, mit den Werten, nach denen FaCo entschieden hat
+  _rainWhy(room, info) {
+    const why = room.rain;
+    if (!why) return "";
+    const h = info.house;
+    const n = info.rain_now || {};
+    const num = (v) => (v == null ? "–" : Number(v).toLocaleString(this._hass.locale?.language, { maximumFractionDigits: 2 }));
+    return this._t(`rain_why_${why.code}`, {
+      rain: num(n.rain), min: num(h.rain_min), speed: num(n.wind), wind_min: num(h.wind_min),
+      from: num(n.from), facing: num(room.facing), diff: num(why.diff),
+    });
+  }
+
+  _rainChart() {
+    const d = this._logs?.rain?.data;
+    if (!d) return "";
+    const info = this._info;
+    const h = info.house;
+    const { time, hour } = this._clock();
+    const head = `<div class="row"><b>${esc(this._t("rain_chart_title"))}</b></div>`;
+    if (!d.points.length) return `${head}<p class="muted">${esc(this._t("day_empty"))}</p>`;
+    const box = this.shadowRoot.getElementById("rainchart");
+    if (box?.clientWidth) this._dayWidth = Math.max(320, Math.round(box.clientWidth));
+    const num = (v) => Number(v).toLocaleString(this._hass.locale?.language, { maximumFractionDigits: 2 });
+    const common = { width: this._dayWidth, time, hour };
+    const rain = lineSvg(d, { ...common, i: 1, cls: "rain", floor: 1, thr: Number(h.rain_min),
+      thrText: `${num(h.rain_min)} mm/h`, title: this._t("rain_chart_rain") });
+    const wind = lineSvg(d, { ...common, i: 2, cls: "wind", floor: 10, thr: Number(h.wind_min),
+      thrText: `${num(h.wind_min)} km/h`, title: this._t("rain_chart_wind") });
+    // je Raum die Schutzzeiten als Text: was der Graph zeigt, auch für Bildschirmleser
+    const start = d.now - d.keep;
+    const pts = d.points.filter((p) => p[0] >= start);
+    const rooms = info.rooms.filter((r) => r.data.window_sensor).map((r) => {
+      const spans = spansOf(pts, (p) => p[3]?.includes(r.id));
+      const text = spans.slice(-6).map(([a, b]) => (b >= d.now - 60 ? this._t("rain_since", { t: time(a) }) : this._t("rain_span", { a: time(a), b: time(b) })));
+      return `<li>${esc(spans.length ? this._t("rain_room_spans", { room: r.name, spans: (spans.length > 6 ? "… " : "") + text.join(", ") }) : this._t("rain_room_none", { room: r.name }))}</li>`;
+    });
+    const key = (cls, text) => `<span><i class="key ${cls}"></i>${esc(this._t(text))}</span>`;
+    return `${head}${rain}${wind}<div class="legend">${key("rain", "rain_chart_rain")}${key("wind", "rain_chart_wind")}${key("prot", "rain_chart_band")}${key("thr", "rain_chart_thr")}</div>
+      <ul class="rainrooms">${rooms.join("")}</ul>`;
   }
 
   _sec_weather(info) {
     const h = info.house;
     const sensors = (cls) =>
       this._all.filter((id) => id.startsWith("sensor.") && cls.includes(this._hass.states[id].attributes.device_class));
+    // eine Summe in mm sieht nach starkem Regen aus, solange sie steht; gebraucht wird die Stärke in mm/h
+    const total = (id) => {
+      const a = this._hass.states[id]?.attributes || {};
+      return id.startsWith("sensor.") && (a.device_class === "precipitation" || /^total/.test(a.state_class || "") || /^(mm|in)$/.test(a.unit_of_measurement || ""));
+    };
     const rain = this._all.filter(
       (id) =>
-        (id.startsWith("sensor.") && ["precipitation_intensity", "precipitation"].includes(this._hass.states[id].attributes.device_class)) ||
-        (id.startsWith("binary_sensor.") && this._hass.states[id].attributes.device_class === "moisture") ||
-        (/^(binary_)?sensor\./.test(id) && /rain|regen/.test(id)),
+        !total(id) &&
+        ((id.startsWith("sensor.") && this._hass.states[id].attributes.device_class === "precipitation_intensity") ||
+          (id.startsWith("binary_sensor.") && this._hass.states[id].attributes.device_class === "moisture") ||
+          (/^(binary_)?sensor\./.test(id) && /rain|regen/.test(id))),
     );
+    const rainWarn = h.rain_sensor && total(h.rain_sensor) ? `<div class="hint">${esc(this._t("rain_total"))}</div>` : "";
+    const rooms = info.rooms.filter((r) => r.data.window_sensor && r.rain);
     const directions = this._all.filter((id) => id.startsWith("sensor.") && /wind.*(dir|richtung)|bearing/.test(id));
     const on = [
       h.outdoor_temp && h.rain_sensor && this._t("frost_short"),
@@ -895,18 +997,25 @@ class FacadeConductorPanel extends HTMLElement {
          ${this._combo("h-outdoor_humidity", "house", "outdoor_humidity", sensors(["humidity"]), h.outdoor_humidity)}</label>
        <label class="field">${esc(this._t("rain_sensor"))}
          ${this._combo("h-rain_sensor", "house", "rain_sensor", rain, h.rain_sensor)}</label>
+       ${rainWarn}
        ${this._hint("frost_hint")}
        <h3>${esc(this._t("rain_protection"))}</h3>
-       <label class="field">${esc(this._t("rain_level"))}
-         <select data-house="rain_level">${["light", "moderate", "heavy"]
-           .map((x) => `<option value="${x}" ${h.rain_level === x ? "selected" : ""}>${esc(this._t(`rain_${x}`))}</option>`)
-           .join("")}</select></label>
+       <label class="field">${esc(this._t("rain_min"))}
+         ${this._houseInput("rain_min", 'type="number" min="0.01" max="50" step="0.01"')}
+         <span class="note">${esc(this._t("rain_min_note"))}</span></label>
        <label class="field">${esc(this._t("wind_direction"))}
          ${this._combo("h-wind_direction", "house", "wind_direction", directions, h.wind_direction)}</label>
        <label class="field">${esc(this._t("wind_speed"))}
          ${this._combo("h-wind_speed", "house", "wind_speed", sensors(["wind_speed"]), h.wind_speed)}</label>
+       <label class="field">${esc(this._t("wind_min"))}
+         ${this._houseInput("wind_min", 'type="number" min="0" max="30" step="1"')}
+         <span class="note">${esc(this._t("wind_min_note"))}</span></label>
        <p class="sentence">${this._sentence("rain_gap", { pos: this._housePos("rain") })}</p>
        ${this._hint("rain_hint")}
+       ${rooms.length ? `<h3>${esc(this._t("rain_rooms"))}</h3><ul class="rainrooms">${rooms
+         .map((r) => `<li><b>${esc(r.name)}:</b> ${esc(this._rainWhy(r, info))}</li>`)
+         .join("")}</ul>` : ""}
+       ${h.rain_sensor ? `<div class="daychart" id="rainchart">${this._rainChart()}</div>` : ""}
        <h3>${esc(this._t("blinds"))}</h3>
        <label class="field">${esc(this._t("wind_gust"))}
          ${this._combo("h-wind_gust", "house", "wind_gust", sensors(["wind_speed"]), h.wind_gust)}</label>
@@ -1235,7 +1344,9 @@ class FacadeConductorPanel extends HTMLElement {
       `<span class="pill">${this._sdot(worst(sources.map((s) => s.state)))}${esc(this._t("sources_sum", { ok, n: sources.length }))}</span>`,
       ...missing.map((m) => `<button class="pill warn" ${this._goAttr(m.go)}>${this._sdot("missing")}${esc(`${m.label}: ${this._t("src_missing")}`)}</button>`),
     ];
-    return `<div class="status">${chips.join("")}</div>
+    const rain = info.house.rain_sensor && room.data.window_sensor && room.rain
+      ? `<p class="rainwhy"><b>${esc(this._t("rain_protection"))}:</b> ${esc(this._rainWhy(room, info))}</p>` : "";
+    return `<div class="status">${chips.join("")}</div>${rain}
       ${chosen.length ? `<h3>${esc(this._t("chosen_entities"))}</h3><div class="elist">${chosen.map(row).join("")}</div>` : ""}
       ${own.length ? `<h3>${esc(this._t("own_entities"))}</h3><div class="elist">${own.map(row).join("")}</div>` : ""}`;
   }
@@ -1695,7 +1806,9 @@ class FacadeConductorPanel extends HTMLElement {
   _bind() {
     const root = this.shadowRoot;
     // Tageslichtkurve sichtbar: holen, wenn noch keine da ist oder sie älter als eine Minute ist
-    if (root.getElementById("daychart") && !(Date.now() - this._dayAt < 60000)) this._loadDay();
+    for (const [kind, id] of Object.entries(LOGS)) {
+      if (root.getElementById(id) && !(Date.now() - this._logs?.[kind]?.at < 60000)) this._loadLog(kind);
+    }
     root.querySelectorAll("[data-tab]").forEach((el) =>
       el.addEventListener("click", () => (this._compassStop(), (this._tab = el.dataset.tab), this._render())),
     );
@@ -2131,6 +2244,16 @@ const STYLE = `
   .daysvg .raw { fill: none; stroke: var(--secondary-text-color); stroke-width: 1; opacity: .6; }
   .daysvg .mean { fill: none; stroke: var(--primary-color); stroke-width: 2.5; stroke-linejoin: round; }
   .daysvg .mark { stroke: var(--primary-text-color); stroke-width: 1; } .daysvg .mark.time { stroke-dasharray: 2 3; }
+  .daysvg .prot { fill: rgba(3, 155, 229, .14); }
+  .daysvg path.rain { fill: none; stroke: var(--info-color, #039be5); stroke-width: 2; stroke-linejoin: round; }
+  .daysvg path.wind { fill: none; stroke: var(--warning-color, #ffa600); stroke-width: 2; stroke-linejoin: round; }
+  .daysvg .thr.rain { stroke: var(--info-color, #039be5); } .daysvg .thr.wind { stroke: var(--warning-color, #ffa600); }
+  .key.rain { background: var(--info-color, #039be5); } .key.wind { background: var(--warning-color, #ffa600); }
+  .key.thr { height: 0; border-top: 2px dashed var(--secondary-text-color); }
+  .key.prot { height: 10px; vertical-align: -1px; background: rgba(3, 155, 229, .25); }
+  .rainwhy { margin: 0; font-size: 14px; line-height: 1.5; }
+  .rainrooms { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.5; }
+  .field .note { font-size: 12px; line-height: 1.4; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--secondary-text-color); }
   .key { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: 3px; }
   .key.mean { background: var(--primary-color); } .key.raw { height: 1px; background: var(--secondary-text-color); }
