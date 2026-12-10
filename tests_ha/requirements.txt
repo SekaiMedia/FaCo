@@ -1,0 +1,2 @@
+# bringt das passende Home Assistant mit; läuft nur unter Linux, ab Python 3.14
+pytest-homeassistant-custom-component==0.13.375

@@ -14,6 +14,24 @@ jobs:
           python-version: "3.13"
       - run: python -m unittest discover -s tests -t .
 
+  # mit echtem Home Assistant; dazu die Vorgaben der Quality Scale zur Abdeckung
+  tests_ha:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: pip install uv && uv pip install --system -r tests_ha/requirements.txt
+      - run: coverage run -m unittest discover -s tests -t .
+      - run: pytest -n auto --cov --cov-append
+      - name: Jede Datei mindestens 95 %, die Einrichtung 100 %
+        run: |
+          coverage report --include='*/config_flow.py' --fail-under=100
+          for f in custom_components/facade_conductor/*.py; do
+            coverage report --include="$f" --fail-under=95 > /dev/null || { coverage report --include="$f"; exit 1; }
+          done
+
   hassfest:
     runs-on: ubuntu-latest
     steps:

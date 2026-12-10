@@ -364,9 +364,9 @@ class Conductor:
                 for e in (room.window_sensor, room.tilt_sensor, room.sleep_sensor, room.cooling_sensor, room.wake_sensor)
                 if e
             ]
+            watched += [s["entity"] for s in room.situations]
         if alarm := self.house.get(CONF_ALARM_PANEL):
             watched.append(alarm)
-            watched += [s["entity"] for s in room.situations]
         # Messwerte, die sich ständig ändern, liest der Minutentakt; sie lösen keine eigene Rechnung aus
         self._slow = {e for e in (self.house.get(k) for k in weather) if e and e != self.house.get(CONF_RAIN_SENSOR)}
         self._slow |= {e for r in self.rooms for e in (r.cooling_sensor, r.sleep_sensor) if e and e.startswith("sensor.")}
