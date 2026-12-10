@@ -15,6 +15,9 @@ from .const import MODE_OFF
 from .engine import Reason, Window
 from .entity import RoomEntity, remove_stale
 
+# keine Grenze: gerechnet und gebündelt wird im Taktgeber
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: FacadeConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback

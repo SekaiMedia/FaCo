@@ -177,7 +177,7 @@ const GROUPS = ["house", "floor", "room"];
 const EVENTS = ["unreachable", "manual", "safety", "rain", "window", "alarm", "climate"];
 const MODES = ["off", "dry_run", "auto"];
 const DIRECTIONS = ["none", "n", "ne", "e", "se", "s", "sw", "w", "nw"];
-const POSITIONS = ["day", "dusk", "night", "tilted", "open", "shade", "rain"];
+const POSITIONS = ["day", "gloomy", "dusk", "night", "tilted", "open", "shade", "rain"];
 const WINDOW_CLASSES = ["window", "door", "opening", "garage_door"];
 // davon Türen: Aussperrschutz ist dort vorgewählt
 const DOOR_CLASSES = ["door", "garage_door"];
@@ -600,8 +600,9 @@ class FacadeConductorPanel extends HTMLElement {
   }
 
   _housePos(key) {
+    const p = this._info.positions;
     return `<input id="hp-${key}" class="pct" type="number" min="0" max="100" step="1" data-hpos="${key}"
-      aria-label="${esc(this._t(`pos_${key}`))}" value="${esc(this._info.positions[key])}">`;
+      aria-label="${esc(this._t(`pos_${key}`))}" value="${esc(p[key])}"${p[key] == null ? ` placeholder="${esc(p.dusk)}"` : ""}>`;
   }
 
   // Einstellungen des Hauses in Gruppen. Breit: Leiste links, rechts eine Rubrik; schmal: zum Aufklappen.
@@ -659,6 +660,7 @@ class FacadeConductorPanel extends HTMLElement {
         end: String(h.night_end).slice(0, 5), day: p.day, dusk: p.dusk, start: String(h.night_start).slice(0, 5), night: p.night,
       }),
       `<p class="sentence">${this._sentence("schedule_morning", { time: time("night_end"), pos: this._housePos("day") })}</p>
+       <p class="sentence">${this._sentence("schedule_gloomy", { pos: this._housePos("gloomy") })}</p>
        <p class="sentence">${this._sentence("schedule_evening", { pos: this._housePos("dusk") })}</p>
        <p class="sentence">${this._sentence("schedule_night", { time: time("night_start"), pos: this._housePos("night") })}</p>
        ${this._hint("schedule_hint")}`,
@@ -864,7 +866,7 @@ class FacadeConductorPanel extends HTMLElement {
     if (!d) return "";
     const h = this._info.house;
     const { time, hour } = this._clock();
-    const label = Object.fromEntries(["day", "dusk", "night"].map((p) => [p, this._t(`phase_${p}`)]));
+    const label = Object.fromEntries(["day", "gloomy", "dusk", "night"].map((p) => [p, this._t(`phase_${p}`)]));
     // „jetzt“ nur mit einem frischen Punkt; meldet der Sensor seit Stunden nichts, steht dort kein alter Wert
     const last = d.points.at(-1)?.[0] > d.now - 300 ? d.points.at(-1) : null;
     const since = d.events.at(-1);
@@ -883,7 +885,7 @@ class FacadeConductorPanel extends HTMLElement {
       brightText: this._t("day_bright", { v: h.lux_bright }),
       title: this._t("day_title"),
       label,
-      pos: this._info.positions,
+      pos: { ...this._info.positions, gloomy: this._info.positions.gloomy ?? this._info.positions.dusk },
       time,
       hour,
     });
@@ -1490,6 +1492,23 @@ class FacadeConductorPanel extends HTMLElement {
     });
   }
 
+  // Die Kacheln holt der Kartendienst von Home Assistant (ab 2026.9): Direkt beim Browser sperrt OpenStreetMap
+  // sie, weil Home Assistant den Referer immer weglässt. Ein img schickt keinen Kopf mit, daher das Token.
+  async _openMap() {
+    const room = this._room;
+    let token;
+    try {
+      ({ token } = await this._hass.callWS({ type: "map_tiles/access_token" }));
+    } catch (err) {
+      this._fail(this._t("error", { msg: err.message || err.code }));
+      return;
+    }
+    // inzwischen anderer Raum oder Kompass: die Karte käme ungefragt
+    if (this._room !== room || this._compass) return;
+    this._map = { room, token };
+    this._render();
+  }
+
   // Karte über dem Haus: OpenStreetMap-Kacheln in Zoomstufe 19, Norden oben. Erst aufs Fenster tippen,
   // dann davor nach draußen; aus den beiden Punkten ergibt sich die Blickrichtung in Grad.
   _mapView() {
@@ -1504,7 +1523,7 @@ class FacadeConductorPanel extends HTMLElement {
     const home = [(xt - cx + 1) * 256, (yt - cy + 1) * 256];
     const tiles = [-1, 0, 1]
       .flatMap((dy) => [-1, 0, 1].map((dx) => [dx, dy]))
-      .map(([dx, dy]) => `<img alt="" src="https://tile.openstreetmap.org/${zoom}/${cx + dx}/${cy + dy}.png" style="left:${(dx + 1) * 33.3333}%;top:${(dy + 1) * 33.3333}%">`)
+      .map(([dx, dy]) => `<img alt="" src="/api/map_tiles/raster/${zoom}/${cx + dx}/${cy + dy}.png?token=${encodeURIComponent(m.token)}" style="left:${(dx + 1) * 33.3333}%;top:${(dy + 1) * 33.3333}%">`)
       .join("");
     const ray = (deg, r) => [m.win[0] + r * Math.sin((deg * Math.PI) / 180), m.win[1] - r * Math.cos((deg * Math.PI) / 180)];
     let overlay = `<circle cx="${home[0]}" cy="${home[1]}" r="6" fill="#03a9f4" stroke="#fff" stroke-width="2"/>`;
@@ -1522,8 +1541,8 @@ class FacadeConductorPanel extends HTMLElement {
         <div class="map" data-map>
           ${tiles}
           <svg viewBox="0 0 768 768" aria-hidden="true">${overlay}</svg>
+          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a>
         </div>
-        <p class="muted">© OpenStreetMap</p>
         ${m.deg != null ? `<p><b>${Math.round(m.deg)}°, ${esc(name)}</b> · ${esc(this._t("map_range", { from: Math.round((m.deg + 315) % 360), to: Math.round((m.deg + 45) % 360) }))}</p>` : ""}
         <div class="row start">
           ${m.deg != null ? `<button class="btn" data-map-save>${esc(this._t("map_save"))}</button>` : ""}
@@ -1792,7 +1811,7 @@ class FacadeConductorPanel extends HTMLElement {
           ${POSITIONS.map(
             (k) => `<label class="field">${esc(this._t(`pos_${k}`))}
               <input id="f-pos-${k}" type="number" min="0" max="100" step="1" data-pos="${k}"
-                value="${esc(own[k])}" placeholder="${esc(this._t("like_house", { v: info.positions[k] }))}"></label>`,
+                value="${esc(own[k])}" placeholder="${esc(info.positions[k] == null ? this._t("like_dusk") : this._t("like_house", { v: info.positions[k] }))}"></label>`,
           ).join("")}
         </div>
       </div>
@@ -1905,8 +1924,10 @@ class FacadeConductorPanel extends HTMLElement {
     );
     root.querySelectorAll("[data-hpos]").forEach((el) =>
       el.addEventListener("change", () => {
-        if (invalid(el, this._check(el, false, this._info.positions[el.dataset.hpos]))) return;
-        saveHouse({ positions: { [el.dataset.hpos]: Number(el.value) } }, this._selector(el));
+        const key = el.dataset.hpos;
+        // der dunkle Tag darf leer sein: wie Dämmerung
+        if (invalid(el, this._check(el, key === "gloomy", this._info.positions[key]))) return;
+        saveHouse({ positions: { [key]: num(el.value) } }, this._selector(el));
       }),
     );
 
@@ -2008,7 +2029,7 @@ class FacadeConductorPanel extends HTMLElement {
     root.getElementById("f-direction")?.addEventListener("change", (e) => {
       if (e.target.value !== "custom") save({ direction: e.target.value, direction_deg: null });
     });
-    root.querySelector("[data-map-open]")?.addEventListener("click", () => ((this._map = { room: this._room }), this._render()));
+    root.querySelector("[data-map-open]")?.addEventListener("click", () => this._openMap());
     root.querySelector("[data-map-cancel]")?.addEventListener("click", () => ((this._map = null), this._render()));
     root.querySelector("[data-map-save]")?.addEventListener("click", () => {
       const deg = Math.round(this._map.deg);
@@ -2016,6 +2037,7 @@ class FacadeConductorPanel extends HTMLElement {
       save({ direction_deg: deg });
     });
     root.querySelector("[data-map]")?.addEventListener("click", (e) => {
+      if (e.target.closest("a")) return; // der Link zu OpenStreetMap ist kein Punkt auf der Karte
       const box = e.currentTarget.getBoundingClientRect();
       const point = [((e.clientX - box.left) / box.width) * 768, ((e.clientY - box.top) / box.height) * 768];
       const m = this._map;
@@ -2162,6 +2184,7 @@ const STYLE = `
   .map { position: relative; width: 100%; max-width: 768px; aspect-ratio: 1; overflow: hidden; border-radius: 8px; cursor: crosshair; background: #ddd; }
   .map img { position: absolute; width: 33.334%; height: 33.334%; }
   .map svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .map a { position: absolute; right: 0; bottom: 0; padding: 6px 8px; font-size: 12px; background: rgba(255, 255, 255, .85); color: #005a9c; cursor: pointer; }
   .muted { color: var(--secondary-text-color); font-size: 14px; margin: 0; }
   .hint { background: rgba(255, 166, 0, .15); border-radius: 8px; padding: 10px 14px; font-size: 14px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
@@ -2238,7 +2261,7 @@ const STYLE = `
   .daysvg text { fill: var(--secondary-text-color); }
   .daysvg text.label { fill: var(--primary-text-color); }
   .daysvg .grid { stroke: var(--divider-color); stroke-width: .5; }
-  .daysvg rect.night { fill: rgba(127, 127, 127, .22); } .daysvg rect.dusk { fill: rgba(127, 127, 127, .1); }
+  .daysvg rect.night { fill: rgba(127, 127, 127, .22); } .daysvg rect.dusk, .daysvg rect.gloomy { fill: rgba(127, 127, 127, .1); }
   .daysvg .band { fill: rgba(255, 166, 0, .15); }
   .daysvg .thr { stroke-dasharray: 5 4; } .daysvg .thr.bright { stroke: var(--warning-color, #ffa600); } .daysvg .thr.dark { stroke: var(--info-color, #039be5); }
   .daysvg .raw { fill: none; stroke: var(--secondary-text-color); stroke-width: 1; opacity: .6; }

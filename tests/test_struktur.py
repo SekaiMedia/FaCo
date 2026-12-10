@@ -29,6 +29,45 @@ class Struktur(unittest.TestCase):
                             seen_default = name
 
 
+    def test_doku_nennt_jede_einstellung(self):
+        # gleicher Wortlaut wie in der Oberfläche, sonst findet man sie dort nicht
+        texts = json.loads((BASE / "frontend" / "strings.json").read_text(encoding="utf-8"))
+        panel = (BASE / "frontend" / "panel.js").read_text(encoding="utf-8")
+        # jede feste Beschriftung eines Feldes; die übrigen baut das Panel aus Teilen zusammen
+        keys = set(re.findall(r'class="(?:field|switch)">(?:<input[^>]*>)?\s*\$\{esc\(this\._t\("(\w+)"', panel))
+        self.assertGreater(len(keys), 25)
+        keys.remove("contacts_all")  # blendet nur Zeilen ein
+        # was das Panel aus Teilen zusammensetzt
+        keys |= {k for k in texts["de"] if re.fullmatch(r"msg_\w+_long|pos_\w+|group_\w+|sec_(?!about)\w+", k)}
+        keys |= {"night_start", "night_end", "vacation_switch", "covers", "situations", "positions", "leave_contacts", "leave_persons"}
+        keys |= {"safety_home", "safety_away", "aliases", "cover_directions"}
+        for lang, name in (("de", "einstellungen.md"), ("en", "settings.md")):
+            page = (BASE.parents[1] / "docs" / name).read_text(encoding="utf-8").lower()
+            for key in sorted(keys):
+                with self.subTest(lang=lang, key=key):
+                    self.assertIn(texts[lang][key].lower(), page)
+        # beide Sprachen haben gleich viele Zeilen in ihren Tabellen
+        rows = [len(re.findall(r"(?m)^\| \*\*", (BASE.parents[1] / "docs" / n).read_text(encoding="utf-8"))) for n in ("einstellungen.md", "settings.md")]
+        self.assertEqual(rows[0], rows[1])
+
+    def test_readme_nennt_jede_aktion(self):
+        readme = (BASE.parents[1] / "README.md").read_text(encoding="utf-8")
+        actions = re.findall(r"(?m)^(\w+):", (BASE / "services.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(len(actions), 4)
+        for part in readme.split("## English"):
+            for action in actions:
+                with self.subTest(action=action):
+                    self.assertIn(f"`facade_conductor.{action}`", part)
+
+    def test_parallel_updates_ausdruecklich(self):
+        # in jeder Plattform; 0 heißt keine Grenze, mit 1 führen mehrere Gruppen nacheinander statt im Gleichlauf
+        listed = re.search(r"PLATFORMS = \[(.*?)\]", (BASE / "__init__.py").read_text(encoding="utf-8")).group(1)
+        names = [n.lower() for n in re.findall(r"Platform\.(\w+)", listed)]
+        self.assertEqual(len(names), 5)
+        for name in names:
+            with self.subTest(platform=name):
+                self.assertRegex((BASE / f"{name}.py").read_text(encoding="utf-8"), r"(?m)^PARALLEL_UPDATES = 0$")
+
     def test_heizung_pausieren_je_raum_mit_fenster(self):
         sensor = (BASE / "binary_sensor.py").read_text(encoding="utf-8")
         self.assertIn("HeatingPauseSensor(conductor, room) for room in conductor.rooms if room.window_sensor", sensor)

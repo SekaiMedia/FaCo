@@ -14,6 +14,9 @@ from .conductor import Conductor, Room
 from .const import MODE_AUTO
 from .entity import RoomEntity, hub_device
 
+# keine Grenze: gerechnet und gebündelt wird im Taktgeber
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: FacadeConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback

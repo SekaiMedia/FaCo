@@ -225,6 +225,62 @@ class Einstellungsseite(unittest.TestCase):
             self.assertEqual(path.count("M"), 2, cls)
             self.assertGreaterEqual(min(float(x) for x in re.findall(r"[ML]([\d.-]+) ", path)), 40, cls)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js fehlt")
+    def test_dunkler_tag_im_haus(self):
+        # leer wird als null gespeichert und heißt wie Dämmerung; im Feld steht deren Wert grau
+        body = re.search(r"\n  _housePos\(key\) \{(.*?)\n  \}\n", PANEL, re.S).group(1)
+        self.assertIn('this._check(el, key === "gloomy", this._info.positions[key])', PANEL)
+        self.assertIn("saveHouse({ positions: { [key]: num(el.value) } }", PANEL)
+        for value, want, bad in (("null", 'value="" placeholder="25"', "null"), ("0", 'value="0">', "placeholder")):
+            fake = f"{{_t: (k) => k, _info: {{positions: {{dusk: 25, gloomy: {value}}}}}}}"
+            out = subprocess.run(["node", "-e", f"const esc = (s) => String(s ?? ''); console.log((function(key) {{{body}}}).call({fake}, 'gloomy'));"],
+                                 capture_output=True, encoding="utf-8", check=True).stdout
+            with self.subTest(value=value):
+                self.assertIn(want, out)
+                self.assertNotIn(bad, out)
+        # die Kurve nennt die Position, die wirklich gilt
+        self.assertIn("gloomy: this._info.positions.gloomy ?? this._info.positions.dusk", PANEL)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js fehlt")
+    def test_karte_ueber_home_assistant(self):
+        # OpenStreetMap sperrt Anfragen ohne Referer, und den lässt Home Assistant immer weg
+        self.assertNotIn("tile.openstreetmap.org", PANEL)
+        view = re.search(r"\n  _mapView\(\) \{(.*?)\n  \}\n", PANEL, re.S).group(1)
+        fake = "{_t: (k) => k, _map: {room: 'r', token: 'a/b'}, _hass: {config: {latitude: 0, longitude: 0}}}"
+        out = subprocess.run(["node", "-e", f"const esc = String; console.log((function() {{{view}}}).call({fake}));"],
+                             capture_output=True, encoding="utf-8", check=True).stdout
+        tiles = re.findall(r'<img alt="" src="([^"]*)"', out)
+        self.assertEqual(len(tiles), 9)
+        # Breite 0, Länge 0 liegt genau in der Mitte: Kachel 2^18, ringsum je eine
+        self.assertEqual(tiles[0], "/api/map_tiles/raster/19/262143/262143.png?token=a%2Fb")
+        self.assertEqual(tiles[4], "/api/map_tiles/raster/19/262144/262144.png?token=a%2Fb")
+        # Vorschrift von OpenStreetMap: Quelle mit Link auf der Karte selbst
+        box = re.search(r'<div class="map" data-map>.*?</div>', out, re.S).group(0)
+        self.assertIn('href="https://www.openstreetmap.org/copyright"', box)
+        # den Kartendienst gibt es erst ab Home Assistant 2026.9
+        need = json.loads((BASE.parents[1] / "hacs.json").read_text(encoding="utf-8"))["homeassistant"]
+        self.assertGreaterEqual([int(x) for x in need.split(".")], [2026, 9, 0])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js fehlt")
+    def test_karte_oeffnen(self):
+        self.assertIn('"[data-map-open]")?.addEventListener("click", () => this._openMap())', PANEL)
+        body = re.search(r"\n  async _openMap\(\) \{(.*?)\n  \}\n", PANEL, re.S).group(1)
+
+        def run(reply, during=""):
+            script = f"""const log = []; const p = {{_room: "r1", _map: null, _compass: null, _t: (k, v) => k + v.msg,
+                _fail: (t) => log.push(t), _render: () => log.push("render")}};
+                p._hass = {{callWS: async (m) => {{ log.push(m.type); {during}; {reply} }}}};
+                (async function() {{{body}}}).call(p).then(() => console.log(JSON.stringify([log, p._map])));"""
+            return json.loads(subprocess.run(["node", "-e", script], capture_output=True, encoding="utf-8", check=True).stdout)
+
+        ask, ok = "map_tiles/access_token", 'return {token: "t"}'
+        self.assertEqual(run(ok), [[ask, "render"], {"room": "r1", "token": "t"}])
+        # lehnt Home Assistant ab, steht der Grund da statt einer leeren Karte
+        self.assertEqual(run('throw {message: "weg"}'), [[ask, "errorweg"], None])
+        # wer inzwischen den Raum wechselt oder den Kompass öffnet, bekommt keine Karte
+        self.assertEqual(run(ok, 'p._room = "r2"'), [[ask], None])
+        self.assertEqual(run(ok, "p._compass = {}"), [[ask], None])
+
     def test_tageslichtkurve_abruf_endet_mit_dem_panel(self):
         # eine Antwort, die erst nach dem Schließen kommt, darf keinen neuen Minutenabruf anstoßen
         body = re.search(r"\n  async _loadLog\(kind\) \{.*?\n  \}\n", PANEL, re.S).group(0)
@@ -507,7 +563,10 @@ class Einstellungsseite(unittest.TestCase):
         used |= {f"tab_{t}" for t in _js_list("TABS")}
         used |= {f"sec_{s}" for s in _js_list("SECTIONS")}
         used |= {f"mode_{m}_text" for m in _js_list("MODES")}
-        used |= {f"phase_{p}" for p in ("day", "dusk", "night")}
+        engine = (BASE / "engine.py").read_text(encoding="utf-8")
+        phases = re.findall(r'= "(\w+)"', re.search(r"class Phase\(.*?\n\n", engine, re.S).group(0))
+        self.assertEqual(set(phases), {"day", "gloomy", "dusk", "night"})
+        used |= {f"phase_{p}" for p in phases}
         used |= {f"group_{g}" for g in _js_list("GROUPS")}
         used |= {f"alias_{g}" for g in _js_list("GROUPS")}
         used |= {f"msg_{e}{x}" for e in _js_list("EVENTS") for x in ("", "_long")}

@@ -41,6 +41,19 @@ def _flows():
 
 
 class Uebersetzungen(unittest.TestCase):
+    def test_fehler_der_aktionen_haben_text(self):
+        # fehlt der Text, steht in Home Assistant nur der Schlüssel
+        used = set()
+        for path in BASE.glob("*.py"):
+            for call in (n for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if isinstance(n, ast.Call)):
+                if getattr(call.func, "id", "") in ("ServiceValidationError", "HomeAssistantError"):
+                    used.add(next(k.value.value for k in call.keywords if k.arg == "translation_key"))
+        for lang, data in LANGS.items():
+            with self.subTest(lang=lang):
+                self.assertEqual(set(data["exceptions"]), used)
+        self.assertIn("{entities}", LANGS["de"]["exceptions"]["not_a_room"]["message"])
+        self.assertIn("{entities}", LANGS["en"]["exceptions"]["not_a_room"]["message"])
+
     def test_gleiche_schluessel(self):
         self.assertEqual(_keys(LANGS["de"]), _keys(LANGS["en"]))
 

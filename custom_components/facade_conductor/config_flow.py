@@ -85,7 +85,13 @@ def _optional(key: str, values: dict[str, Any]) -> vol.Optional:
 def _positions_schema(values: dict[str, Any], required: bool) -> vol.Schema:
     if required:
         merged = {**DEFAULT_POSITIONS, **values}
-        return vol.Schema({vol.Required(k, default=merged[k]): PERCENT for k in POSITION_KEYS})
+        # ohne Vorgabe (dunkler Tag) darf ein Feld leer bleiben
+        return vol.Schema(
+            {
+                _optional(k, merged) if DEFAULT_POSITIONS[k] is None else vol.Required(k, default=merged[k]): PERCENT
+                for k in POSITION_KEYS
+            }
+        )
     # Raum: leer heißt Standard des Hauses
     return vol.Schema({_optional(k, values): PERCENT for k in POSITION_KEYS})
 

@@ -50,6 +50,8 @@ class _Module(types.ModuleType):
     def __getattr__(self, name):
         if name.startswith("__"):
             raise AttributeError(name)
+        if name == "callback":  # der Dekorator lässt die Funktion, wie sie ist; sonst bliebe von ihr nur ein Mock
+            return lambda func: func
         # Großgeschriebenes kann eine Basisklasse sein, der Rest wird nur aufgerufen
         value = type(name, (_Base,), {}) if name[:1].isupper() else mock.MagicMock(name=f"{self.__name__}.{name}")
         setattr(self, name, value)
@@ -99,6 +101,79 @@ class ImportOhneHomeAssistant(unittest.TestCase):
         self.assertIsNot(conductor.daylog_store(hass, "a"), conductor.daylog_store(hass, "a", "rain"))
         self.assertIn("daylog", conductor.KEEP_HOUSE)
         self.assertIn("rainlog", conductor.KEEP_HOUSE)
+
+    def test_aktionen_melden_fehler(self):
+        integration = importlib.import_module("custom_components.facade_conductor")
+        conductor = importlib.import_module("custom_components.facade_conductor.conductor")
+
+        class Fehler(Exception):
+            def __init__(self, **kwargs):
+                self.key, self.placeholders = kwargs["translation_key"], kwargs.get("translation_placeholders")
+
+        # „fremd“ steht in der Registry, gehört aber zu keinem Raum; „tippfehler“ steht gar nicht darin
+        registry = {"switch.a": "ra", "switch.b": "rb", "switch.fremd": "x"}
+        lookup = lambda i: types.SimpleNamespace(config_subentry_id=registry[i]) if i in registry else None
+
+        def call(service, **data):
+            rooms = [types.SimpleNamespace(subentry_id=i, woken_until=None) for i in ("ra", "rb")]
+            log = []
+            fake = types.SimpleNamespace(hass=None, rooms=rooms, external_alarm=50, _schedule=lambda: log.append("takt"),
+                                         set_manual=lambda room, on: log.append((room.subentry_id, on)))
+            with (mock.patch.object(conductor, "ServiceValidationError", Fehler),
+                  mock.patch.object(conductor.er, "async_get", lambda hass: types.SimpleNamespace(async_get=lookup))):
+                try:
+                    conductor.Conductor.async_service(fake, service, data)
+                except Fehler as err:
+                    return (err.key, err.placeholders, log, fake.external_alarm)
+            return (None, None, log, fake.external_alarm)
+
+        self.assertEqual(call("pause", entity_id=["switch.a"]), (None, None, [("ra", True), "takt"], 50))
+        self.assertEqual(call("resume")[2:], ([("ra", False), ("rb", False), "takt"], None))  # alle Räume, Alarm endet
+        self.assertEqual(call("resume", entity_id=["switch.b"])[2:], ([("rb", False), "takt"], 50))  # der Alarm bleibt
+        # Fehler vor jeder Änderung, auch wenn eine andere Entität stimmt
+        for bad in ("switch.tippfehler", "switch.fremd"):
+            with self.subTest(entity=bad):
+                self.assertEqual(call("pause", entity_id=["switch.a", bad]), ("not_a_room", {"entities": bad}, [], 50))
+
+        # nicht geladen: melden statt still nichts tun
+        hass = mock.MagicMock()
+        hass.http.async_register_static_paths = mock.AsyncMock()
+        hass.config_entries.async_loaded_entries.return_value = []
+        asyncio.run(integration.async_setup(hass, {}))
+        handler = hass.services.async_register.call_args.args[2]
+        with mock.patch.object(integration, "ServiceValidationError", Fehler), self.assertRaises(Fehler) as caught:
+            asyncio.run(handler(types.SimpleNamespace(service="pause", data={})))
+        self.assertEqual(caught.exception.key, "not_loaded")
+        entry = mock.MagicMock()
+        hass.config_entries.async_loaded_entries.return_value = [entry]
+        asyncio.run(handler(types.SimpleNamespace(service="alarm", data={"position": 0})))
+        entry.runtime_data.async_service.assert_called_once_with("alarm", {"position": 0})
+
+    def test_wetterfehler_nur_einmal_im_protokoll(self):
+        conductor = importlib.import_module("custom_components.facade_conductor.conductor")
+        good = {"weather.x": {"forecast": [{"temperature": 30}]}}
+        call = mock.AsyncMock(side_effect=[OSError, OSError, good, good, OSError])
+        fake = types.SimpleNamespace(house={"weather": "weather.x", "hot_temperature": 23}, _hot=False, _forecast_failed=False,
+                                     hass=types.SimpleNamespace(services=types.SimpleNamespace(async_call=call)))
+        hot = []
+        with mock.patch.object(conductor, "_LOGGER") as log:
+            for _ in range(5):
+                asyncio.run(conductor.Conductor._refresh_forecast(fake))
+                hot.append(fake._hot)
+        self.assertEqual(hot, [False, False, True, True, False])
+        self.assertEqual((log.warning.call_count, log.info.call_count), (2, 1))  # zwei Ausfälle, eine Rückkehr
+
+    def test_dunkler_tag_je_raum(self):
+        # leer (None) darf beim Laden nicht zu int(None) werden; der Raum geht vor dem Haus
+        conductor = importlib.import_module("custom_components.facade_conductor.conductor")
+        const = importlib.import_module("custom_components.facade_conductor.const")
+        for house, room, want in ((None, None, None), (60, None, 60), (60, 0, 0), (None, 90, 90)):
+            with self.subTest(haus=house, raum=room):
+                fake = types.SimpleNamespace(_defaults={**const.DEFAULT_POSITIONS, "gloomy": house})
+                data = {"covers": ["cover.a"], "positions": {"gloomy": room, "dusk": 75}}
+                positions = conductor.Conductor._room(fake, "id", "Raum", data).cfg.positions
+                self.assertEqual((positions.gloomy, positions.dusk), (want, 75))
+        self.assertIn("shown_phase", conductor.KEEP_HOUSE)
 
     def test_entfernen_raeumt_tageslicht_und_merkzustand(self):
         integration = importlib.import_module("custom_components.facade_conductor")

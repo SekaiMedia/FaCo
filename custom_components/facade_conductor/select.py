@@ -11,6 +11,9 @@ from . import FacadeConfigEntry
 from .const import MODE_DRY_RUN, MODES
 from .entity import hub_device
 
+# keine Grenze: gerechnet und gebündelt wird im Taktgeber
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: FacadeConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback

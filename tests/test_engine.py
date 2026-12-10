@@ -21,6 +21,7 @@ from facade_engine import (  # noqa: E402
     DayLog,
     Decision,
     direction_range,
+    gloomy_phase,
     phase_for,
     House,
     LuxFilter,
@@ -115,6 +116,17 @@ class Rangfolge(unittest.TestCase):
     def test_c_daemmerung(self):
         for cfg, pos in ((BUERO, 25), (KUECHE, 40), (SCHLAF, 25), (WOHN, 25)):
             self.assertD(d(cfg, DAEMMERUNG, 100), pos, R.SCHEDULE)
+
+    def test_c1_dunkler_tag(self):
+        eigen = RoomConfig(positions=Positions(dusk=75, gloomy=90))
+        trueb = House(Phase.GLOOMY, 12)
+        self.assertD(d(eigen, trueb, 75), 90, R.SCHEDULE)
+        self.assertD(d(eigen, House(Phase.DUSK, 17), 90), 75, R.SCHEDULE)  # abends weiter die Dämmerung
+        self.assertD(d(RoomConfig(positions=Positions(dusk=75, gloomy=0)), trueb, 75), 0, R.SCHEDULE)  # 0 ist nicht leer
+        self.assertD(d(KUECHE, trueb, 100), 40, R.SCHEDULE)  # leer: wie Dämmerung
+        # die Abendkühlung ist für den Abend: mittags gilt der eigene Wert
+        self.assertD(d(eigen, trueb, 75, warm=True), 90, R.SCHEDULE)
+        self.assertD(d(eigen, House(Phase.DUSK, 20), 75, warm=True), 100, R.EVENING_COOLING)
 
     def test_c2_hitzeschutz_nur_tagsueber(self):
         west = RoomConfig(sun_azimuth=(240, 300))
@@ -564,6 +576,14 @@ class Werkzeuge(unittest.TestCase):
         self.assertEqual(phase_for(17, 23, 7, dark=True), Phase.DUSK)
         self.assertEqual(phase_for(17, 23, 7, dark=False), Phase.DAY)
 
+    def test_dunkler_tag_nach_sonnenhoehe(self):
+        for elevation, want in ((15, Phase.GLOOMY), (5, Phase.GLOOMY), (4.9, Phase.DUSK), (-3, Phase.DUSK), (None, Phase.DUSK)):
+            with self.subTest(elevation=elevation):
+                self.assertEqual(gloomy_phase(Phase.DUSK, elevation), want)
+        # nur aus der Dämmerung: heller Tag und Nacht bleiben, auch im Sommer bei hoher Sonne
+        self.assertEqual(gloomy_phase(Phase.DAY, 50), Phase.DAY)
+        self.assertEqual(gloomy_phase(Phase.NIGHT, 50), Phase.NIGHT)
+
     def test_handbetrieb_erkennen(self):
         log = CommandLog(grace=120)
         self.assertTrue(log.is_manual("c", 100, 50, now=10))
@@ -672,6 +692,9 @@ class Werkzeuge(unittest.TestCase):
         self.assertEqual(due_unreachable(down, sent, {"cover.kueche"}, 3100), ["cover.kueche"])
 
     def test_vorhang(self):
+        self.assertEqual(curtain_position(Decision(90, R.SCHEDULE), Phase.GLOOMY), 100)  # dunkler Tag ist Tag
+        self.assertEqual(blind_tilt(R.SCHEDULE, Phase.GLOOMY, 50), 100)
+        self.assertEqual(blind_tilt(R.SCHEDULE, Phase.DUSK, 50), 0)
         self.assertEqual(curtain_position(Decision(100, R.SCHEDULE), Phase.DAY), 100)
         self.assertEqual(curtain_position(Decision(25, R.SCHEDULE), Phase.DUSK), 0)  # Sichtschutz am Abend
         self.assertEqual(curtain_position(Decision(70, R.HEAT), Phase.DAY), 100)  # Hitzeschutz wirkt innen kaum

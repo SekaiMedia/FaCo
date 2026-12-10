@@ -30,7 +30,8 @@ Schalter für den Handbetrieb. Geht die letzte Person und eine gewählte Tür od
 offen, kommt eine Push-Meldung. Situationen wie „Fernseher an“ oder ein Kinomodus halten einen Raum
 oder fahren ihn auf eine feste Position. Ist ein Raum abends warm, bleibt er zum Abkühlen offen, auf
 Wunsch nur, wenn es draußen kühler ist. Die Helligkeit zählt als Mittel über 10 Minuten, damit eine
-Wolke keine Fahrt auslöst. Nach Regen bei Frost fährt nichts, damit kein Rollladen festfriert.
+Wolke keine Fahrt auslöst, und ein dunkler Tag mit dichten Wolken bekommt auf Wunsch je Raum eine
+andere Position als der Abend. Nach Regen bei Frost fährt nichts, damit kein Rollladen festfriert.
 Alarmanlage, Rauchmelder oder Stromausfall fahren alle Räume, getrennt für „jemand zu Hause“ und
 „Haus leer“. Ein Wecker öffnet einen Raum zur Weckzeit, wenn die Person zu Hause ist. Eigene
 Rollladen-Gruppen fürs Haus, je Etage und je Raum fahren auch per Sprache im Gleichlauf, jede
@@ -61,7 +62,9 @@ Ab Home Assistant 2026.11 über den Marketplace:
    fragt der Marketplace danach. Die Verbindung liest nur Öffentliches.
 3. Facade Conductor öffnen und installieren. Danach öffnet sich die Einrichtung, sonst unter
    Einstellungen, Geräte und Dienste, Integration hinzufügen: Facade Conductor.
-4. Das Haus einrichten. Danach erscheint „Facade Conductor“ in der Seitenleiste: Dort zeigt die
+4. Das Haus einrichten. Gefragt wird nur ein Feld, „Wetter für den Hitzeschutz (optional)“: eine
+   Wetter-Entität mit Tagesvorhersage. Es darf leer bleiben, dann gibt es vorerst keinen Hitzeschutz.
+   Danach erscheint „Facade Conductor“ in der Seitenleiste: Dort zeigt die
    Übersicht jeden Raum mit Position und Grund, unter „Räume“ werden Räume angelegt und eingestellt.
 
 Neue Versionen findet der Marketplace bei solchen Repositories alle 48 Stunden.
@@ -80,6 +83,30 @@ Conductor „Beta-Versionen anzeigen“ einschalten und am Gerät den Schalter �
 „Grund“ und „Zielposition“, fährt aber nichts. So lässt sie sich neben bestehenden
 Automationen testen. Erst mit der Betriebsart „Automatik“ steuert sie die Rollläden. Dann
 sollten die alten Automationen für dieselben Rollläden aus sein.
+
+## Einstellungen
+
+Alle Einstellungen für Haus und Räume, mit Bedeutung und Vorgabe: [docs/einstellungen.md](docs/einstellungen.md).
+
+## Aktionen für Automationen
+
+| Aktion | Wirkung | Felder |
+|---|---|---|
+| `facade_conductor.pause` | Setzt Räume in Handbetrieb, bis zur nächsten Tagesphase oder bis `resume` | `entity_id` |
+| `facade_conductor.resume` | Beendet den Handbetrieb. Ohne `entity_id` endet auch ein Alarm | `entity_id` |
+| `facade_conductor.wake` | Beendet Nacht und Schlafen bis mittags, am Nachmittag für eine Stunde | `entity_id` |
+| `facade_conductor.alarm` | Fährt alle Räume auf eine Position, wie ein Sicherheits-Auslöser | `position` |
+
+- `entity_id` (optional): eine Entität je Raum, etwa sein Schalter „Handbetrieb“. Leer heißt alle
+  Räume. Gehört eine davon zu keinem Raum, bricht die Aktion mit einer Meldung ab und ändert nichts.
+- `position` (optional): 0 ist zu, 100 ist offen. Ohne Position endet der Alarm.
+
+```yaml
+actions:
+  - action: facade_conductor.pause
+    data:
+      entity_id: switch.wohnzimmer_handbetrieb
+```
 
 ## Heizung bei offenem Fenster
 
@@ -107,6 +134,16 @@ Thermostate mit eigenem Eingang für offene Fenster, etwa über Zigbee2MQTT, las
 damit füttern. Schimmel ist bewusst kein Grund zum Pausieren: weniger Heizen macht die kälteste
 Stelle der Wand feuchter.
 
+## Entfernen
+
+1. Automationen und Skripte umstellen, die eine Aktion oder Entität von Facade Conductor benutzen.
+2. Einstellungen, Geräte und Dienste, Facade Conductor: am Eintrag die drei Punkte, „Löschen“. Damit
+   verschwinden Räume, Entitäten, Einstellungen und die Seite in der Seitenleiste. Die Rollläden
+   bleiben stehen, wie sie sind.
+3. Im Marketplace Facade Conductor öffnen, oben rechts die drei Punkte, deinstallieren. Mit HACS
+   ebenso: Facade Conductor öffnen, die drei Punkte, „Entfernen“.
+4. Home Assistant neu starten.
+
 ## Hilfe und Mitmachen
 
 Fragen, Fehler und Ideen bitte als [Issue](https://github.com/SekaiMedia/FaCo/issues).
@@ -129,7 +166,8 @@ and manual moves are handled; each room has entities for reason, target position
 and a manual switch. When the last person leaves while a chosen door or window is open, a push
 message is sent. Situations such as "TV on" or a cinema mode hold a room or move it to a fixed
 position. A room that is warm in the evening stays open to cool down, optionally only when it is cooler
-outside. Brightness is averaged over 10 minutes so a cloud does not move anything, and after rain in
+outside. Brightness is averaged over 10 minutes so a cloud does not move anything, and a dark day under thick
+clouds can have another position per room than the evening. After rain in
 frost nothing moves so no shutter freezes. Alarm, smoke or power failure move
 all rooms, an alarm clock opens a room at wake-up time while its person is home, group covers for
 the house, each floor and each room work by voice (each level optional, with its own voice names),
@@ -158,8 +196,9 @@ Assistant 2026.10 with HACS: tap the three dots in the top right corner, choose 
 repositories", paste `https://github.com/SekaiMedia/FaCo`, choose "Integration" as type, download
 Facade Conductor, restart Home Assistant and add the integration.
 
-Rooms are added and adjusted on the Facade Conductor page in
-the sidebar. New setups start in **dry run**: reasons and target positions
+The setup asks for one field only, "Weather for heat protection (optional)": a weather entity with a
+daily forecast. It may stay empty, then there is no heat protection for now. Rooms are added and
+adjusted on the Facade Conductor page in the sidebar. New setups start in **dry run**: reasons and target positions
 are shown, nothing moves until you switch the operating mode to automatic. To test betas early,
 open Facade Conductor in the Marketplace from Home Assistant 2026.12 and confirm "Include
 pre-releases". If you exclude them again later, an installed beta stays until a newer stable version
@@ -167,10 +206,34 @@ is out. In 2026.11, enable the "Pre-release" entity on the Facade Conductor devi
 Devices & services, Marketplace and turn it on. In HACS, enable "Show beta versions" and the
 "Pre-release" switch on the device.
 
+**Settings:** all settings for house and rooms, with meaning and default: [docs/settings.md](docs/settings.md).
+
+**Actions for automations:**
+
+| Action | Effect | Fields |
+|---|---|---|
+| `facade_conductor.pause` | Puts rooms into manual mode, until the next phase of the day or until `resume` | `entity_id` |
+| `facade_conductor.resume` | Ends manual mode. Without `entity_id`, an alarm ends too | `entity_id` |
+| `facade_conductor.wake` | Ends night and sleep until noon, in the afternoon for one hour | `entity_id` |
+| `facade_conductor.alarm` | Moves all rooms to a position, like a safety trigger | `position` |
+
+- `entity_id` (optional): one entity per room, such as its "Manual mode" switch. Empty means all
+  rooms. If one of them belongs to no room, the action stops with a message and changes nothing.
+- `position` (optional): 0 is closed, 100 is open. Without a position the alarm ends.
+
 **Heating:** each room with a window contact gets the sensor "Pause heating". It turns on when a
 window or door has been open or tilted for 2 minutes and off as soon as it closes, also in dry run.
 A heating automation can use it like the example above. Mould risk is deliberately no reason to
 pause: less heating makes the coldest spot of the wall damper.
+
+**Removal:**
+
+1. Adapt automations and scripts that use an action or entity of Facade Conductor.
+2. Settings, Devices & services, Facade Conductor: open the three dots of the entry and choose
+   "Delete". This removes rooms, entities, settings and the sidebar page. The shutters stay as they are.
+3. Open Facade Conductor in the Marketplace, open the three dots in the top right corner and
+   uninstall it. In HACS likewise: open Facade Conductor, the three dots, "Remove".
+4. Restart Home Assistant.
 
 **Help:** please open an [issue](https://github.com/SekaiMedia/FaCo/issues).
 

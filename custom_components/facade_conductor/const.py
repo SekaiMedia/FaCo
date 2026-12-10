@@ -81,8 +81,9 @@ CONF_DIRECTION_DEG = "direction_deg"
 CONF_SITUATIONS = "situations"
 CONF_ADVANCED = "advanced"
 
-POSITION_KEYS = ("day", "dusk", "night", "tilted", "open", "shade", "rain")
-DEFAULT_POSITIONS = {"day": 100, "dusk": 25, "night": 0, "tilted": 25, "open": 100, "shade": 70, "rain": 10}
+POSITION_KEYS = ("day", "gloomy", "dusk", "night", "tilted", "open", "shade", "rain")
+# gloomy, der dunkle Tag: None heißt wie Dämmerung
+DEFAULT_POSITIONS = {"day": 100, "gloomy": None, "dusk": 25, "night": 0, "tilted": 25, "open": 100, "shade": 70, "rain": 10}
 
 DEFAULTS = {
     CONF_HOT_TEMPERATURE: 23,

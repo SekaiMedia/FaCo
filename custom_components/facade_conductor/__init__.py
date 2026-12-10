@@ -12,6 +12,7 @@ from homeassistant.const import Platform
 import voluptuous as vol
 
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.start import async_at_started
@@ -38,7 +39,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket.async_register(hass)
 
     async def _service(call: ServiceCall) -> None:
-        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+        if not (entries := hass.config_entries.async_loaded_entries(DOMAIN)):
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="not_loaded")
+        for entry in entries:
             entry.runtime_data.async_service(call.service, dict(call.data))
 
     # so ruft eine Alarmanlage oder ein Wecker Facade Conductor auf, statt selbst zu fahren

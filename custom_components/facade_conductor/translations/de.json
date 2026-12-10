@@ -74,6 +74,7 @@
         "description": "Gelten für alle Räume, solange ein Raum nichts anderes festlegt. 0 % ist zu, 100 % ist offen.",
         "data": {
           "day": "Tag",
+          "gloomy": "Dunkler Tag",
           "dusk": "Dämmerung",
           "night": "Nacht",
           "tilted": "Fenster gekippt",
@@ -170,6 +171,7 @@
           "description": "Nur eintragen, was hier anders sein soll. Leere Felder nehmen den Standard des Hauses.",
           "data": {
             "day": "Tag",
+            "gloomy": "Dunkler Tag",
             "dusk": "Dämmerung",
             "night": "Nacht",
             "tilted": "Fenster gekippt",
@@ -314,6 +316,14 @@
     "unreachable": {
       "title": "{cover} nicht erreichbar",
       "description": "{cover} im Raum {room} ist seit 15 Minuten nicht erreichbar. Facade Conductor fährt ihn erst wieder, wenn er zurück ist. Prüfe Strom und Funkverbindung. Der Eintrag verschwindet von selbst."
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "Facade Conductor ist gerade nicht geladen, deshalb ist nichts passiert. Prüfe den Eintrag unter Einstellungen, Geräte und Dienste."
+    },
+    "not_a_room": {
+      "message": "Gehört zu keinem Raum von Facade Conductor: {entities}. Es wurde nichts geändert. Nimm je Raum eine seiner Entitäten, etwa den Schalter Handbetrieb."
     }
   },
   "services": {

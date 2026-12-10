@@ -20,6 +20,7 @@ from typing import Any
 class Phase(str, Enum):
     DAY = "day"
     DUSK = "dusk"
+    GLOOMY = "gloomy"  # trüber Tag: dunkel, obwohl die Sonne hoch genug steht
     NIGHT = "night"
 
 
@@ -73,6 +74,7 @@ class Positions:
     open: int = 100
     shade: int = 70
     rain: int = 10
+    gloomy: int | None = None  # None: wie Dämmerung
 
 
 @dataclass(frozen=True)
@@ -137,7 +139,8 @@ def decide(cfg: RoomConfig, room: RoomState, house: House, current: int) -> Deci
     p = cfg.positions
     night = house.phase is Phase.NIGHT
 
-    pos = {Phase.DAY: p.day, Phase.DUSK: p.dusk, Phase.NIGHT: p.night}[house.phase]
+    gloomy = p.dusk if p.gloomy is None else p.gloomy
+    pos = {Phase.DAY: p.day, Phase.GLOOMY: gloomy, Phase.DUSK: p.dusk, Phase.NIGHT: p.night}[house.phase]
     reason = Reason.SCHEDULE
 
     if room.warm and house.phase is Phase.DUSK:
@@ -323,7 +326,7 @@ def blind_tilt(reason: Reason, phase: Phase, sun_tilt: int) -> int | None:
         return sun_tilt
     if reason in (Reason.MANUAL, Reason.WIND, Reason.FROST, Reason.SAFETY):
         return None
-    return 100 if phase is Phase.DAY else 0
+    return 100 if phase in (Phase.DAY, Phase.GLOOMY) else 0
 
 
 def vacation_offset(seed: str) -> tuple[int, int]:
@@ -593,7 +596,7 @@ def curtain_position(decision: Decision, phase: Phase) -> int:
         return decision.position
     if decision.reason is Reason.SLEEP:
         return 0
-    return 100 if phase is Phase.DAY else 0
+    return 100 if phase in (Phase.DAY, Phase.GLOOMY) else 0
 
 
 def may_move(
@@ -660,6 +663,18 @@ def phase_for(hour: float, night_start: float, night_end: float, dark: bool) -> 
     if dark:
         return Phase.DUSK
     return Phase.DAY
+
+
+# Sonnenhöhe in Grad, ab der Dunkelheit am Wetter liegt. Gesetzt, nicht gemessen: im Dezember in
+# Deutschland grob 9 bis 15 Uhr, im Sommer fast den ganzen Tag.
+GLOOMY_ELEVATION = 5
+
+
+def gloomy_phase(phase: Phase, elevation: Any) -> Phase:
+    """Trüber Tag statt Dämmerung; ohne Sonnenhöhe bleibt es Dämmerung."""
+    if phase is Phase.DUSK and isinstance(elevation, int | float) and elevation >= GLOOMY_ELEVATION:
+        return Phase.GLOOMY
+    return phase
 
 
 RETRY_AFTER = 60

@@ -13,6 +13,7 @@ from typing import Any
 from homeassistant.components.cover import CoverEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
     async_call_later,
@@ -109,6 +110,7 @@ from .engine import (
     may_move,
     frost_step,
     heating_paused,
+    gloomy_phase,
     lagged_phase,
     open_since_step,
     window_holding,
@@ -147,7 +149,7 @@ _LOGGER = logging.getLogger(__name__)
 SUN = "sun.sun"
 # Speichern im Panel lädt die Integration neu. Was der Takt sich gemerkt hat, soll das überstehen:
 # sonst endet der Handbetrieb, ein gefrorener Rollladen fährt, ein geweckter Raum schließt wieder.
-KEEP_HOUSE = ("phase", "_phase_changed", "frost", "_last_rain", "_last_heavy", "wind", "_last_strong",
+KEEP_HOUSE = ("phase", "shown_phase", "_phase_changed", "frost", "_last_rain", "_last_heavy", "wind", "_last_strong",
               "_away_since", "_log", "_tilt_sent", "_armed", "external_alarm", "daylog", "rainlog")
 KEEP_ROOM = ("manual", "manual_hold", "last_auto_move", "woken_until", "rain_warned", "last_rain_in", "vacation_phase", "warm",
              "last_asleep", "situation", "held", "window_since", "window_unsure_since", "heating_pause", "hinted",
@@ -243,6 +245,7 @@ class Conductor:
         self.house = house
         self.mode = MODE_DRY_RUN
         self.phase: Phase | None = None
+        self.shown_phase: Phase | None = None  # für die Anzeige: nennt den dunklen Tag beim Namen
         self._defaults = {**DEFAULT_POSITIONS, **house.get(CONF_POSITIONS, {})}
         self._night = (_hours(house[CONF_NIGHT_START]), _hours(house[CONF_NIGHT_END]))
         self._lux = LuxFilter(house[CONF_LUX_DARK], house[CONF_LUX_BRIGHT])
@@ -268,6 +271,7 @@ class Conductor:
         self._lock = asyncio.Lock()
         self._snapshot: Any = None
         self._hot = False
+        self._forecast_failed = False  # schon im Protokoll gemeldet
         self._log = CommandLog()
         self._listeners: list[Callable[[], None]] = []
         self._unsubs: list[CALLBACK_TYPE] = []
@@ -293,7 +297,7 @@ class Conductor:
 
     def _room(self, subentry_id: str, name: str, data: dict[str, Any]) -> Room:
         overrides = {k: v for k, v in data.get(CONF_POSITIONS, {}).items() if v is not None}
-        pos = {k: int(v) for k, v in {**self._defaults, **overrides}.items()}
+        pos = {k: None if v is None else int(v) for k, v in {**self._defaults, **overrides}.items()}
         adv = data.get(CONF_ADVANCED, {})
         pause = (_hours(adv.get(CONF_SLEEP_PAUSE_START)), _hours(adv.get(CONF_SLEEP_PAUSE_END)))
         direction = data.get(CONF_DIRECTION, "none")
@@ -440,8 +444,16 @@ class Conductor:
     def async_service(self, service: str, data: dict[str, Any]) -> None:
         """Aktionen für andere Automationen; ohne Entitäten gilt eine Aktion für alle Räume."""
         ent_reg = er.async_get(self.hass)
-        chosen = {e.config_subentry_id for i in data.get("entity_id", []) if (e := ent_reg.async_get(i))}
-        rooms = [r for r in self.rooms if not chosen or r.subentry_id in chosen]
+        by_id = {r.subentry_id: r for r in self.rooms}
+        chosen = {i: by_id.get(e.config_subentry_id) if (e := ent_reg.async_get(i)) else None for i in data.get("entity_id", [])}
+        # vor jeder Änderung: ein Tippfehler darf nicht das ganze Haus treffen
+        if unknown := [i for i, room in chosen.items() if room is None]:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="not_a_room",
+                translation_placeholders={"entities": ", ".join(unknown)},
+            )
+        rooms = [r for r in self.rooms if not chosen or r in chosen.values()]
         if service == "alarm":
             self.external_alarm = data.get("position")
         for room in rooms:
@@ -548,8 +560,13 @@ class Conductor:
             )
             high = response[weather]["forecast"][0]["temperature"]
             self._hot = float(high) > float(self.house[CONF_HOT_TEMPERATURE])
+            if self._forecast_failed:
+                self._forecast_failed = False
+                _LOGGER.info("Wetterprognose von %s wieder lesbar", weather)
         except Exception:  # noqa: BLE001 - ohne Prognose kein Hitzeschutz, aber weiterlaufen
-            _LOGGER.warning("Wetterprognose von %s nicht lesbar, Hitzeschutz ruht", weather)
+            if not self._forecast_failed:  # alle 30 Minuten dieselbe Zeile hülfe niemandem
+                self._forecast_failed = True
+                _LOGGER.warning("Wetterprognose von %s nicht lesbar, Hitzeschutz ruht", weather)
             self._hot = False
 
     def _dark(self) -> bool:
@@ -670,18 +687,23 @@ class Conductor:
         hour = now.hour + now.minute / 60
         dark = self._dark()
         phase = phase_for(hour, *self._night, dark=dark)
-        if phase != self.phase:
-            # für die Kurve: Nacht kommt und geht nach Uhrzeit, Tag und Dämmerung nach Licht
-            cause = "start" if self.phase is None else "time" if Phase.NIGHT in (phase, self.phase) else "light"
-            self.daylog.phase(now.timestamp(), phase.value, cause)
+        sun = self.hass.states.get(SUN)
+        azimuth = sun.attributes.get("azimuth") if sun else None
+        elevation = sun.attributes.get("elevation") if sun else None
+        shown = gloomy_phase(phase, elevation)
+        if shown != self.shown_phase:
+            # für die Kurve: am Licht liegt nur, was mit dem Tag zu tun hat; Nacht und Abend kommen nach der Uhr oder Sonne
+            pair = (shown, self.shown_phase)
+            cause = "start" if self.shown_phase is None else "light" if Phase.DAY in pair and Phase.NIGHT not in pair else "time"
+            self.daylog.phase(now.timestamp(), shown.value, cause)
             self._save_daylog()
-            # neue Tagesphase beendet den Handbetrieb
+            self.shown_phase = shown
+        if phase != self.phase:
+            # neue Tagesphase beendet den Handbetrieb; dunkler Tag und Dämmerung zählen hier als eine
             for room in self.rooms:
                 room.manual = None
             self.phase = phase
             self._phase_changed = time.monotonic()
-        sun = self.hass.states.get(SUN)
-        azimuth = sun.attributes.get("azimuth") if sun else None
         house = House(phase, hour, hot=self._hot, sun_azimuth=azimuth)
 
         states = {t["entity"]: (st.state if (st := self.hass.states.get(t["entity"])) else None) for t in self.safety}
@@ -780,6 +802,9 @@ class Conductor:
                 room.vacation_phase = None
             if room.woken_until is not None:
                 room_house = replace(room_house, phase=wake_phase(room_house.phase, dark, room.wake_wait))
+            if room.cfg.positions.gloomy is not None:
+                # nur mit eigenem Wert, sonst bleibt in diesem Raum alles wie in der Dämmerung, auch Vorhang und Abendkühlung
+                room_house = replace(room_house, phase=gloomy_phase(room_house.phase, elevation))
             room.decision = decide(room.cfg, room.state, room_house, here)
             if self.vacation and room.decision.reason is Reason.SCHEDULE and room_house.phase is not Phase.NIGHT:
                 room.decision = Decision(vacation_position(room.decision.position, delta), Reason.VACATION)

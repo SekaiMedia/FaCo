@@ -142,7 +142,11 @@ HOUSE_CHANGES = vol.Schema(
         vol.Optional(CONF_NIGHT_START): TIME_TEXT,
         vol.Optional(CONF_NIGHT_END): TIME_TEXT,
         vol.Optional(CONF_REST_MINUTES): vol.All(vol.Coerce(int), vol.Range(min=0, max=240)),
-        vol.Optional(CONF_POSITIONS): {vol.In(POSITION_KEYS): PERCENT},
+        # nur der dunkle Tag darf leer sein, das heißt wie Dämmerung
+        vol.Optional(CONF_POSITIONS): {
+            vol.In([k for k in POSITION_KEYS if k != "gloomy"]): PERCENT,
+            vol.Optional("gloomy"): vol.Any(None, PERCENT),
+        },
         vol.Optional(CONF_LEAVE_ENABLED): bool,
         vol.Optional(CONF_OUTDOOR_TEMP): vol.Any(None, cv.entity_domain("sensor")),
         vol.Optional(CONF_RAIN_SENSOR): vol.Any(None, cv.entity_domain(["sensor", "binary_sensor"])),
@@ -255,7 +259,7 @@ def ws_info(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
         {
             "mode": conductor.mode,
             "mode_entity": ent_reg.async_get_entity_id("select", DOMAIN, f"{entry.entry_id}_mode"),
-            "phase": conductor.phase.value if conductor.phase else None,
+            "phase": conductor.shown_phase.value if conductor.shown_phase else None,
             "frost": conductor.frost,
             "wind": conductor.wind,
             "vacation": conductor.vacation,
@@ -266,7 +270,10 @@ def ws_info(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
             "vacation_entity": ent_reg.async_get_entity_id("switch", DOMAIN, f"{entry.entry_id}_vacation"),
             # die Regenschwelle, die gerade gilt: ohne eigenen Wert die der alten Stufe
             "house": {**{k: conductor.house.get(k) for k in HOUSE_KEYS}, CONF_RAIN_MIN: conductor.rain_min},
-            "positions": {k: int(v) for k, v in {**DEFAULT_POSITIONS, **conductor.house.get(CONF_POSITIONS, {})}.items()},
+            "positions": {
+                k: None if v is None else int(v)
+                for k, v in {**DEFAULT_POSITIONS, **conductor.house.get(CONF_POSITIONS, {})}.items()
+            },
             "rooms": sorted(rooms, key=lambda r: r["name"].casefold()),
             # alle Personen, auch ausgeschlossene, damit man sie wieder einschalten kann
             "voice": _voice(hass, entry),

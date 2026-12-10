@@ -20,6 +20,9 @@ from .conductor import Conductor, Room, _position
 from .const import CONF_GROUPS
 from .entity import RoomEntity, hub_device, remove_stale
 
+# keine Grenze: Befehle an mehrere Gruppen sollen im Gleichlauf fahren
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: FacadeConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
