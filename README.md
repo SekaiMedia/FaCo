@@ -88,6 +88,11 @@ sollten die alten Automationen für dieselben Rollläden aus sein.
 
 Alle Einstellungen für Haus und Räume, mit Bedeutung und Vorgabe: [docs/einstellungen.md](docs/einstellungen.md).
 
+## Geräte, Entitäten und Problemlösung
+
+Was funktioniert, welche Entitäten es gibt, was nicht geht und was hilft, wenn etwas nicht stimmt:
+[docs/hilfe.md](docs/hilfe.md).
+
 ## Aktionen für Automationen
 
 | Aktion | Wirkung | Felder |
@@ -146,7 +151,8 @@ Stelle der Wand feuchter.
 
 ## Hilfe und Mitmachen
 
-Fragen, Fehler und Ideen bitte als [Issue](https://github.com/SekaiMedia/FaCo/issues).
+Fragen, Fehler und Ideen bitte als [Issue](https://github.com/SekaiMedia/FaCo/issues). Bei Fehlern
+hilft die Diagnose: am Eintrag die drei Punkte, „Diagnose herunterladen“.
 
 ---
 
@@ -208,6 +214,9 @@ Devices & services, Marketplace and turn it on. In HACS, enable "Show beta versi
 
 **Settings:** all settings for house and rooms, with meaning and default: [docs/settings.md](docs/settings.md).
 
+**Devices, entities and troubleshooting:** what works, which entities there are, what does not work
+and what helps if something is wrong: [docs/help.md](docs/help.md).
+
 **Actions for automations:**
 
 | Action | Effect | Fields |
@@ -217,7 +226,7 @@ Devices & services, Marketplace and turn it on. In HACS, enable "Show beta versi
 | `facade_conductor.wake` | Ends night and sleep until noon, in the afternoon for one hour | `entity_id` |
 | `facade_conductor.alarm` | Moves all rooms to a position, like a safety trigger | `position` |
 
-- `entity_id` (optional): one entity per room, such as its "Manual mode" switch. Empty means all
+- `entity_id` (optional): one entity per room, such as its "Manual" switch. Empty means all
   rooms. If one of them belongs to no room, the action stops with a message and changes nothing.
 - `position` (optional): 0 is closed, 100 is open. Without a position the alarm ends.
 

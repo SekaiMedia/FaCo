@@ -10,9 +10,20 @@
         "data_description": {
           "weather": "Kann leer bleiben. Ohne Wetter gibt es keinen Hitzeschutz, ergänzen geht später unter Konfigurieren."
         }
+      },
+      "reconfigure": {
+        "title": "Wetter ändern",
+        "description": "Räume und alles Weitere stellst du auf der Seite „Facade Conductor“ in der Seitenleiste ein.",
+        "data": {
+          "weather": "Wetter für den Hitzeschutz (optional)"
+        },
+        "data_description": {
+          "weather": "Kann leer bleiben. Ohne Wetter gibt es keinen Hitzeschutz."
+        }
       }
     },
     "abort": {
+      "reconfigure_successful": "Gespeichert.",
       "already_configured": "Facade Conductor ist bereits eingerichtet. Räume fügst du über „Raum hinzufügen“ hinzu."
     }
   },

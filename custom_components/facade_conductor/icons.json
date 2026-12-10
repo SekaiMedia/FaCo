@@ -1,0 +1,31 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "asleep": { "default": "mdi:sleep-off", "state": { "on": "mdi:sleep" } },
+      "heating_pause": { "default": "mdi:radiator", "state": { "on": "mdi:radiator-off" } }
+    },
+    "select": {
+      "mode": { "default": "mdi:window-shutter-auto" }
+    },
+    "sensor": {
+      "reason": { "default": "mdi:message-question-outline" },
+      "target_position": { "default": "mdi:window-shutter-cog" },
+      "window": {
+        "default": "mdi:window-closed-variant",
+        "state": { "tilted": "mdi:window-open-variant", "open": "mdi:window-open" }
+      },
+      "ventilation": { "default": "mdi:fan" },
+      "mold": { "default": "mdi:mushroom-outline" }
+    },
+    "switch": {
+      "manual": { "default": "mdi:hand-back-right-off", "state": { "on": "mdi:hand-back-right" } },
+      "vacation": { "default": "mdi:beach" }
+    }
+  },
+  "services": {
+    "pause": { "service": "mdi:pause" },
+    "resume": { "service": "mdi:play" },
+    "wake": { "service": "mdi:alarm" },
+    "alarm": { "service": "mdi:alarm-light" }
+  }
+}

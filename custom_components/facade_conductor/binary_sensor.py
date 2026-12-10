@@ -48,8 +48,6 @@ class HeatingPauseSensor(RoomEntity, BinarySensorEntity):
     hängt nicht davon ab, ob FaCo die Rollläden steuert.
     """
 
-    _attr_icon = "mdi:radiator-off"
-
     def __init__(self, conductor: Conductor, room: Room) -> None:
         super().__init__(conductor, room, "heating_pause")
 

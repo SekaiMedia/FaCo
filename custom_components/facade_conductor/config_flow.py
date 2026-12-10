@@ -108,8 +108,21 @@ class FacadeConductorConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             return self.async_create_entry(title="Facade Conductor", data={CONF_WEATHER: user_input.get(CONF_WEATHER)})
         weather = next(iter(sorted(self.hass.states.async_entity_ids("weather"))), None)
+        return self._weather_form("user", {CONF_WEATHER: weather})
+
+    async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        entry = self._get_reconfigure_entry()
+        if user_input is not None:
+            # das Wetter aus „Konfigurieren“ hätte sonst Vorrang vor der Wahl hier
+            options = {k: v for k, v in entry.options.items() if k != CONF_WEATHER}
+            return self.async_update_and_abort(
+                entry, data={CONF_WEATHER: user_input.get(CONF_WEATHER)}, options=options
+            )
+        return self._weather_form("reconfigure", {**entry.data, **entry.options})
+
+    def _weather_form(self, step: str, values: dict[str, Any]) -> ConfigFlowResult:
         return self.async_show_form(
-            step_id="user", data_schema=vol.Schema({_optional(CONF_WEATHER, {CONF_WEATHER: weather}): _entity("weather")})
+            step_id=step, data_schema=vol.Schema({_optional(CONF_WEATHER, values): _entity("weather")})
         )
 
     @staticmethod

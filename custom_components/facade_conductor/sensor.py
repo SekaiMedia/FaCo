@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-from homeassistant.const import PERCENTAGE
+from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -40,6 +40,7 @@ async def async_setup_entry(
 
 class ReasonSensor(RoomEntity, SensorEntity):
     _attr_device_class = SensorDeviceClass.ENUM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_options = [r.value for r in Reason]
 
     def __init__(self, conductor: Conductor, room: Room) -> None:
@@ -60,6 +61,7 @@ class ReasonSensor(RoomEntity, SensorEntity):
 
 
 class TargetSensor(RoomEntity, SensorEntity):
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_native_unit_of_measurement = PERCENTAGE
 
     def __init__(self, conductor: Conductor, room: Room) -> None:
@@ -92,6 +94,7 @@ class NextMoveSensor(RoomEntity, SensorEntity):
     """Nächste feste Fahrt: Nachtbeginn oder Nachtende, mit Ziel. Die Dämmerung hängt vom Licht ab."""
 
     _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, conductor: Conductor, room: Room) -> None:
         super().__init__(conductor, room, "next_move")

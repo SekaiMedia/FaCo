@@ -1,12 +1,16 @@
 """Einrichten, Neuladen, Entfernen und die Aktionen."""
 
+import json
+
 import pytest
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import EntityCategory
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 
 from .conftest import DOMAIN, room
 
@@ -62,6 +66,47 @@ async def test_verwaiste_entitaeten_verschwinden(hass, house):
     await house.settle()
     assert house.id("sensor", "window", "küche") is None
     assert house.id("sensor", "reason", "küche")
+
+
+async def test_entitaeten_eingeordnet(hass, house):
+    await house.start(
+        room("Küche", window_sensor="binary_sensor.f", sleep_sensor="binary_sensor.s", cooling_sensor="sensor.t", humidity_sensor="sensor.h"),
+        mode=None,
+    )
+    entries = er.async_entries_for_config_entry(er.async_get(hass), house.entry.entry_id)
+    assert {e.translation_key for e in entries if e.entity_category is EntityCategory.DIAGNOSTIC} == {"reason", "target_position", "next_move"}
+    assert not [e for e in entries if e.entity_category is EntityCategory.CONFIG or e.disabled_by]
+
+
+# Diagnose
+
+
+@pytest.mark.parametrize("mode", ["auto", "off"])
+async def test_diagnose(hass, house, hass_client, mode):
+    assert await async_setup_component(hass, "diagnostics", {})
+    house.set("person.anna", "home")
+    house.set("binary_sensor.f", "on")
+    house.cover(position=40)
+    await house.start(
+        room("Küche", covers=["cover.a", "cover.weg"], window_sensor="binary_sensor.f", window_means="open", wake_sensor="sensor.annas_handy_wecker"),
+        room("Leer", covers=[]),
+        mode=mode,
+        options={"leave_exclude_persons": ["person.anna"], "rest_minutes": 5},
+    )
+    answer = await (await hass_client()).get(f"/api/diagnostics/config_entry/{house.entry.entry_id}")
+    assert answer.status == 200
+    text = await answer.text()
+    data = json.loads(text)["data"]
+    assert (data["house"]["mode"], data["house"]["settings"]["rest_minutes"]) == (mode, 5)
+    kueche = data["rooms"]["Küche"]
+    assert kueche["covers"] == {"cover.a": {"state": "open", "position": 40}, "cover.weg": None}
+    assert kueche["settings"]["window_means"] == "open"
+    if mode == "auto":
+        assert (kueche["position"], kueche["reason"], kueche["state"]["window"]) == (100, "schedule", "open")
+        assert data["house"]["phase"] == "day"
+    assert data["rooms"]["Leer"]["covers"] == {}
+    # landet oft öffentlich in einem Issue
+    assert "anna" not in text.lower()
 
 
 # Aktionen

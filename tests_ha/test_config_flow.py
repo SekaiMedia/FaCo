@@ -38,6 +38,7 @@ async def test_einrichtung(hass, house, answer):
     # leer gelassen heißt: kein Wetter, auch wenn eines vorgeschlagen war
     assert result["data"] == {"weather": answer.get("weather")}
     house.entry = result["result"]
+    assert house.entry.unique_id == DOMAIN
 
 
 async def test_einrichtung_ohne_wetter_schlaegt_nichts_vor(hass):
@@ -49,6 +50,32 @@ async def test_nur_einmal(hass, house):
     await house.start(mode=None)
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     assert (result["type"], result["reason"]) == (FlowResultType.ABORT, "already_configured")
+
+
+# Neu konfigurieren
+
+
+async def reconfigure_house(hass, entry):
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id}
+    )
+    assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "reconfigure")
+    return result
+
+
+@pytest.mark.parametrize("answer", [{"weather": "weather.neu"}, {}])
+async def test_neu_konfigurieren(hass, house, answer):
+    # unter Konfigurieren war schon etwas anderes gewählt; das gilt und darf die neue Wahl nicht verdecken
+    await house.start(mode=None, data={"weather": "weather.alt"}, options={"weather": "weather.gilt", "rest_minutes": 5})
+    result = await reconfigure_house(hass, house.entry)
+    assert suggested(result, "weather") == "weather.gilt"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], answer)
+    await house.settle()
+    assert (result["type"], result["reason"]) == (FlowResultType.ABORT, "reconfigure_successful")
+    assert house.entry.unique_id == DOMAIN
+    assert house.entry.options == {"rest_minutes": 5}
+    # neu geladen, die Wahl gilt
+    assert house.conductor.house["weather"] == answer.get("weather")
 
 
 # Konfigurieren

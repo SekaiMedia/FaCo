@@ -59,6 +59,30 @@ class Struktur(unittest.TestCase):
                 with self.subTest(action=action):
                     self.assertIn(f"`facade_conductor.{action}`", part)
 
+    def test_hilfe_nennt_jede_entitaet(self):
+        for lang, name in (("de", "hilfe.md"), ("en", "help.md")):
+            page = (BASE.parents[1] / "docs" / name).read_text(encoding="utf-8")
+            entities = json.loads((BASE / "translations" / f"{lang}.json").read_text(encoding="utf-8"))["entity"]
+            names = [e["name"].removesuffix(" {floor}") for platform in entities.values() for e in platform.values()]
+            self.assertGreater(len(names), 10)
+            for entity in names:
+                with self.subTest(lang=lang, entity=entity):
+                    self.assertIn(f"| **{entity}** ", page)
+
+    def test_symbole_stehen_in_icons_json(self):
+        icons = json.loads((BASE / "icons.json").read_text(encoding="utf-8"))
+        entities = json.loads((BASE / "translations" / "de.json").read_text(encoding="utf-8"))["entity"]
+        for path in BASE.glob("*.py"):
+            self.assertNotIn("_attr_icon", path.read_text(encoding="utf-8"), path.name)
+        # ein Schlüssel ohne Entität wäre ein Tippfehler, und das Symbol fehlte
+        for platform, keys in icons["entity"].items():
+            self.assertLessEqual(set(keys), set(entities[platform]))
+        # Rollläden und „Nächste Fahrt“ bekommen ihr Symbol von der Geräteklasse
+        for platform in set(entities) - {"cover"}:
+            self.assertEqual(set(entities[platform]) - set(icons["entity"][platform]) - {"next_move"}, set())
+        actions = re.findall(r"(?m)^(\w+):", (BASE / "services.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(set(icons["services"]), set(actions))
+
     def test_parallel_updates_ausdruecklich(self):
         # in jeder Plattform; 0 heißt keine Grenze, mit 1 führen mehrere Gruppen nacheinander statt im Gleichlauf
         listed = re.search(r"PLATFORMS = \[(.*?)\]", (BASE / "__init__.py").read_text(encoding="utf-8")).group(1)

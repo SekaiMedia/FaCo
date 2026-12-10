@@ -10,9 +10,20 @@
         "data_description": {
           "weather": "May stay empty. Without weather there is no heat protection, you can add it later under Configure."
         }
+      },
+      "reconfigure": {
+        "title": "Change the weather",
+        "description": "Rooms and everything else are set on the Facade Conductor page in the sidebar.",
+        "data": {
+          "weather": "Weather for heat protection (optional)"
+        },
+        "data_description": {
+          "weather": "May stay empty. Without weather there is no heat protection."
+        }
       }
     },
     "abort": {
+      "reconfigure_successful": "Saved.",
       "already_configured": "Facade Conductor is already set up. Add rooms with Add room."
     }
   },
