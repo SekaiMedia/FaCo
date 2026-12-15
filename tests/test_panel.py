@@ -496,6 +496,44 @@ class Einstellungsseite(unittest.TestCase):
                 self.assertNotIn("this._draft = {}", block)
                 self.assertIn("addDraft(", block)
 
+    @unittest.skipUnless(shutil.which("node"), "node fehlt")
+    def test_felder_und_listen_stehen_in_spalten(self):
+        methods = "".join(
+            re.search(rf"\n  {name}\([^\n]*\) \{{.*?\n  \}}\n", PANEL, re.S).group(0) + ","
+            for name in ("_housePos", "_posRow", "_sec_schedule", "_sec_windows", "_sec_leave")
+        )
+        source = "const esc = String; const TIME_FIELD = 'data-time'; const DOOR_CLASSES = ['door'];" + (
+            "const panel = {" + methods + """
+              _t: (k) => k, _name: (id) => `<${id}>`, _stateText: () => "offen", _hint: () => "", _houseInput: (k) => `[${k}]`,
+              _area: () => "flur", _isContact: () => true, _all: ["k.tuer", "k.fenster"],
+              _hass: { states: { "k.tuer": { attributes: { device_class: "door" } }, "k.fenster": { attributes: {} } } },
+            };
+            const house = { night_end: "07:00", night_start: "23:00", leave_contacts: ["k.tuer"], leave_exclude_persons: [] };
+            const positions = { day: 100, gloomy: null, dusk: 25, night: 0, tilted: 25, open: 100 };
+            const info = panel._info = { house, positions, rooms: [], persons: [
+              { id: "p.a", phones: ["mobile_app_handy"] }, { id: "p.b", phones: [] }] };
+            const body = (k) => panel[k](info)[1];
+            console.log(JSON.stringify([body("_sec_schedule"), body("_sec_windows"), body("_sec_leave")]));"""
+        )
+        out = subprocess.run(["node", "-e", source], capture_output=True, encoding="utf-8", check=True)
+        schedule, windows, leave = json.loads(out.stdout)
+        # jede Position in einer eigenen Zeile, die Uhrzeit davor und nur bei Tag und Nacht
+        rows = re.findall(r'<div class="prow"><label for="hp-(\w+)">.*?</label>\s*(\S*?)<span class="pos">', schedule, re.S)
+        self.assertEqual(rows, [("day", "[night_end]"), ("gloomy", ""), ("dusk", ""), ("night", "[night_start]")])
+        self.assertEqual(re.findall(r'class="prow"><label for="hp-(\w+)"', windows), ["tilted", "open"])
+        # Name und Zustand gemeinsam in einer Spalte neben dem Kästchen, sonst brechen sie einzeln um
+        lines = re.findall(r'>\s*<span><([\w.]+)><span class="cstate">(.*?)</span></span></label>', leave)
+        self.assertEqual(lines, [("k.fenster", "window · offen"), ("k.tuer", "door · offen"), ("p.a", "handy"), ("p.b", "no_phone")])
+        self.assertEqual(re.findall(r'data-leave-test="(.*?)"', leave), ["p.a"])
+        # der Text steht allein; ein Platzhalter für ein Feld bliebe als {pos} sichtbar
+        for lang, texts in STRINGS.items():
+            for key in ("schedule_morning", "schedule_gloomy", "schedule_evening", "schedule_night",
+                        "windows_tilted", "windows_open", "rain_gap"):
+                with self.subTest(lang=lang, key=key):
+                    self.assertNotIn("{", texts[key])
+        # Fehlermeldung unter der ganzen Zeile, nicht in der schmalen Spalte des Feldes
+        self.assertIn('el.closest("label, .prow")', PANEL)
+
     def test_fokus_bleibt(self):
         render = re.search(r"\n  _render\(\) \{.*?\n  \}\n", PANEL, re.S).group(0)
         self.assertIn("const focused = active && this._selector(active);", render)

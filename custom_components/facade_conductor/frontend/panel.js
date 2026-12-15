@@ -339,11 +339,6 @@ class FacadeConductorPanel extends HTMLElement {
     </details>`;
   }
 
-  // Satz mit Eingabefeldern an den Platzhaltern, etwa „Abends auf {pos} %“
-  _sentence(key, parts) {
-    return esc(this._t(key)).replace(/\{(\w+)\}/g, (_, k) => parts[k] ?? "");
-  }
-
   _name(entityId) {
     return this._hass.states[entityId]?.attributes.friendly_name || entityId;
   }
@@ -489,7 +484,7 @@ class FacadeConductorPanel extends HTMLElement {
       // aria-hidden: gehört nicht in den Namen des Feldes, sondern wird über aria-describedby vorgelesen
       const msg = Object.assign(document.createElement("span"), { id, className: "ferr", textContent: text });
       msg.setAttribute("aria-hidden", "true");
-      (el.closest("label") || el.parentElement).append(msg);
+      (el.closest("label, .prow") || el.parentElement).append(msg);
     }
   }
 
@@ -605,6 +600,12 @@ class FacadeConductorPanel extends HTMLElement {
       aria-label="${esc(this._t(`pos_${key}`))}" value="${esc(p[key])}"${p[key] == null ? ` placeholder="${esc(p.dusk)}"` : ""}>`;
   }
 
+  // Zeile mit Name und Erklärung links, Uhrzeit und Position rechts; so stehen die Felder untereinander
+  _posRow(key, note, time = "") {
+    return `<div class="prow"><label for="hp-${key}">${esc(this._t(`pos_${key}`))}<span class="cstate">${esc(this._t(note))}</span></label>
+      ${time}<span class="pos">${this._housePos(key)} %</span></div>`;
+  }
+
   // Einstellungen des Hauses in Gruppen. Breit: Leiste links, rechts eine Rubrik; schmal: zum Aufklappen.
   // Der Punkt zeigt den Zustand: Quellen erreichbar, eine fehlt, oder die Rubrik ist aus.
   _settings(info) {
@@ -659,10 +660,10 @@ class FacadeConductorPanel extends HTMLElement {
       this._t("sum_schedule", {
         end: String(h.night_end).slice(0, 5), day: p.day, dusk: p.dusk, start: String(h.night_start).slice(0, 5), night: p.night,
       }),
-      `<p class="sentence">${this._sentence("schedule_morning", { time: time("night_end"), pos: this._housePos("day") })}</p>
-       <p class="sentence">${this._sentence("schedule_gloomy", { pos: this._housePos("gloomy") })}</p>
-       <p class="sentence">${this._sentence("schedule_evening", { pos: this._housePos("dusk") })}</p>
-       <p class="sentence">${this._sentence("schedule_night", { time: time("night_start"), pos: this._housePos("night") })}</p>
+      `<div>${this._posRow("day", "schedule_morning", time("night_end"))}
+       ${this._posRow("gloomy", "schedule_gloomy")}
+       ${this._posRow("dusk", "schedule_evening")}
+       ${this._posRow("night", "schedule_night", time("night_start"))}</div>
        ${this._hint("schedule_hint")}`,
     ];
   }
@@ -683,8 +684,8 @@ class FacadeConductorPanel extends HTMLElement {
       .join("");
     return [
       this._t("sum_windows", { tilted: info.positions.tilted, open: info.positions.open }),
-      `<p class="sentence">${this._sentence("windows_tilted", { pos: this._housePos("tilted") })}</p>
-       <p class="sentence">${this._sentence("windows_open", { pos: this._housePos("open") })}</p>
+      `<div>${this._posRow("tilted", "windows_tilted")}
+       ${this._posRow("open", "windows_open")}</div>
        ${this._hint("windows_open_hint")}
        <h3>${esc(this._t("windows_list"))}</h3>
        ${rows || `<p class="muted">${esc(this._t("no_contact"))}</p>`}
@@ -714,25 +715,25 @@ class FacadeConductorPanel extends HTMLElement {
        ${this._hint("leave_hint")}
        <h3>${esc(this._t("leave_contacts"))}</h3>
        ${this._hint("leave_contacts_hint")}
-       <div class="checks">
+       <div class="checks open">
          ${contacts
            .map(
              (id) => `<label><input type="checkbox" data-leave-contact value="${esc(id)}" ${chosen.has(id) ? "checked" : ""}>
-               ${esc(this._name(id))} <span class="muted">· ${esc(this._t(isDoor(id) ? "door" : "window"))} · ${esc(this._stateText(id))}</span></label>`,
+               <span>${esc(this._name(id))}<span class="cstate">${esc(this._t(isDoor(id) ? "door" : "window"))} · ${esc(this._stateText(id))}</span></span></label>`,
            )
            .join("") || `<p class="muted">${esc(this._t("no_contact"))}</p>`}
        </div>
        ${noArea ? `<label class="switch"><input type="checkbox" data-all-contacts ${this._allContacts ? "checked" : ""}> ${esc(this._t("contacts_all", { n: noArea }))}</label>` : ""}
        <h3>${esc(this._t("leave_persons"))}</h3>
-       ${info.persons
+       <div class="checks open">${info.persons
          .map(
-           (person) => `<div class="row start">
-             <label><input type="checkbox" data-leave-person value="${esc(person.id)}" ${excluded.has(person.id) ? "" : "checked"}> ${esc(this._name(person.id))}</label>
-             <span class="muted">${esc(person.phones.length ? person.phones.map((x) => x.replace("mobile_app_", "")).join(", ") : this._t("no_phone"))}</span>
+           (person) => `<div class="person">
+             <label><input type="checkbox" data-leave-person value="${esc(person.id)}" ${excluded.has(person.id) ? "" : "checked"}>
+               <span>${esc(this._name(person.id))}<span class="cstate">${esc(person.phones.length ? person.phones.map((x) => x.replace("mobile_app_", "")).join(", ") : this._t("no_phone"))}</span></span></label>
              ${person.phones.length ? `<button class="btn2" data-leave-test="${esc(person.id)}">${esc(this._t("send_test"))}</button>` : ""}
            </div>`,
          )
-         .join("")}`,
+         .join("")}</div>`,
     ];
   }
 
@@ -1012,7 +1013,8 @@ class FacadeConductorPanel extends HTMLElement {
        <label class="field">${esc(this._t("wind_min"))}
          ${this._houseInput("wind_min", 'type="number" min="0" max="30" step="1"')}
          <span class="note">${esc(this._t("wind_min_note"))}</span></label>
-       <p class="sentence">${this._sentence("rain_gap", { pos: this._housePos("rain") })}</p>
+       <label class="field">${esc(this._t("pos_rain"))} ${this._housePos("rain")}
+         <span class="note">${esc(this._t("rain_gap"))}</span></label>
        ${this._hint("rain_hint")}
        ${rooms.length ? `<h3>${esc(this._t("rain_rooms"))}</h3><ul class="rainrooms">${rooms
          .map((r) => `<li><b>${esc(r.name)}:</b> ${esc(this._rainWhy(r, info))}</li>`)
@@ -1642,9 +1644,9 @@ class FacadeConductorPanel extends HTMLElement {
           : state?.attributes.device_class === "blind" || state?.attributes.supported_features & 128
             ? this._t("blind")
             : "";
-      return `<label data-cover-label="${esc(this._searchText(id))}"><input type="checkbox" data-cover value="${esc(id)}" ${chosen.has(id) ? "checked" : ""}> ${esc(this._name(id))}${
+      return `<label data-cover-label="${esc(this._searchText(id))}"><input type="checkbox" data-cover value="${esc(id)}" ${chosen.has(id) ? "checked" : ""}><span>${esc(this._name(id))}${
         kind ? ` <span class="muted">· ${esc(kind)}</span>` : ""
-      }${chosen.has(id) ? this._stateLine(id) : ""}</label>`;
+      }${chosen.has(id) ? this._stateLine(id) : ""}</span></label>`;
     };
     const rest = covers.filter((id) => !chosen.has(id));
     // ein Abschnitt zur Zeit; welcher, wählt die Leiste links unter dem Raum
@@ -2153,9 +2155,13 @@ const STYLE = `
   .content { padding: 16px; max-width: 1200px; display: flex; flex-direction: column; gap: 16px; }
   .card { background: var(--card-background-color); border-radius: var(--ha-card-border-radius, 12px); border: 1px solid var(--divider-color); padding: 16px; display: flex; flex-direction: column; gap: 12px; color: inherit; font: inherit; text-align: left; }
   h2 { margin: 0; font-size: 18px; font-weight: 500; } h3 { margin: 0; font-size: 16px; font-weight: 500; }
-  .sentence { margin: 0; font-size: 16px; line-height: 2.4; }
-  .sentence input { margin: 0 4px; }
-  input.pct { width: 72px; }
+  .prow { display: grid; grid-template-columns: minmax(0, 1fr) 72px 96px; align-items: center; gap: 4px 12px; max-width: 560px; padding: 8px 0; }
+  .prow + .prow { border-top: 1px solid var(--divider-color); }
+  .prow .pos { grid-column: 3; text-align: right; white-space: nowrap; }
+  .prow .time, .prow .pct { box-sizing: border-box; }
+  .prow label:has(+ .pos) { grid-column: 1 / 3; }
+  .prow .ferr { grid-column: 1 / -1; }
+  .prow .pct { width: 72px; }
   input.time { width: 72px; }
   .section { background: var(--card-background-color); border: 1px solid var(--divider-color); border-radius: var(--ha-card-border-radius, 12px); }
   .section > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 14px 16px; min-height: 24px; cursor: pointer; list-style: none; }
@@ -2204,8 +2210,10 @@ const STYLE = `
   .detail { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
   .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--secondary-text-color); }
   select, input[type=number], input.time, input.combo-input, input.filter { font: inherit; font-size: 15px; min-height: 40px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--divider-color); background: var(--secondary-background-color, transparent); color: var(--primary-text-color); }
-  .checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 16px; max-height: 260px; overflow: auto; }
-  .checks label { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 14px; }
+  .checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 4px 16px; max-height: 260px; overflow: auto; }
+  .checks label { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
+  .switch { display: flex; align-items: center; gap: 8px; }
+  .person { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
   .positions { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
   /* Eingabezeilen ohne Zustandszeile: Felder unten bündig, auch wenn eine Beschriftung umbricht */
   .positions.bottom { align-items: end; }
@@ -2224,7 +2232,6 @@ const STYLE = `
   .src { border-top: 1px solid var(--divider-color); }
   .cstate { display: block; font-size: 13px; color: var(--secondary-text-color); margin-top: 2px; }
   .checks.open { max-height: none; }
-  .checks label .cstate { display: inline; margin: 0 0 0 4px; }
   /* Gruppenköpfe der Seitenleisten (Räume, Einstellungen): Seitenhintergrund, also eine Stufe dunkler als die Karte */
   .nhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px; border-radius: 8px; font-weight: 500; background: var(--primary-background-color, rgba(0, 0, 0, .12)); }
   .grp-h { margin: 8px 0 -8px; font-size: 14px; color: var(--secondary-text-color); }
@@ -2238,6 +2245,7 @@ const STYLE = `
   .qhelp[open] summary { color: var(--primary-text-color); }
   .qhelp p { margin: 4px 0 0 30px; }
   .room.sub { position: relative; min-height: 40px; padding-left: 28px; }
+  .room.sub > span { display: flex; align-items: baseline; }
   /* feine Linie mitten in der Lücke zwischen zwei Unterpunkten, ab der Einrückung */
   .room.sub + .room.sub::before { content: ""; position: absolute; left: 28px; right: 12px; top: -2px; border-top: 1px solid var(--divider-color); }
   .sdot.none { background: none; }
