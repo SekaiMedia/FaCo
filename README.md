@@ -22,6 +22,26 @@ Rangfolge je Raum:
 Die oberste Stufe, die gerade zutrifft, gewinnt. Alle Räume werden im selben Takt entschieden,
 gleiche Ziele fahren gleichzeitig, und jeder Raum zeigt als Entität, warum er so steht.
 
+## So sieht es aus
+
+Die Übersicht zeigt jeden Raum mit Position, Ziel und Grund:
+
+![Übersicht mit acht Räumen, je Raum Position, Ziel und Grund, etwa Hitzeschutz oder Handbetrieb](https://raw.githubusercontent.com/SekaiMedia/FaCo/main/docs/images/overview-de.png)
+
+Jeder Raum listet, was er auswertet und was er selbst meldet:
+
+![Raumseite Wohnzimmer mit gewählten Entitäten und den Sensoren von Facade Conductor](https://raw.githubusercontent.com/SekaiMedia/FaCo/main/docs/images/room-de.png)
+
+Die Tageslichtkurve zeigt, wann und warum Tag, Dämmerung und Nacht gewechselt haben:
+
+![Helligkeit der letzten 24 Stunden mit beiden Schwellen und den Wechseln zu Dämmerung, Nacht und Tag](https://raw.githubusercontent.com/SekaiMedia/FaCo/main/docs/images/daylight-de.png)
+
+Beim Regenschutz steht je Raum, warum er gerade gilt oder nicht:
+
+![Begründung je Raum, darunter Regen und Wind der letzten 24 Stunden mit den Zeiten des Regenschutzes](https://raw.githubusercontent.com/SekaiMedia/FaCo/main/docs/images/rain-de.png)
+
+Die Bilder zeigen ein erfundenes Haus.
+
 ## Stand
 
 Stabil seit `2026.11.0`. Eingerichtet werden Haus und Räume, gerechnet wird mit Tagesablauf, Fenster, Schlafen,
@@ -166,6 +186,24 @@ per room (safety including lockout protection at open doors, manual, window, sit
 sleep, heat protection, daily schedule), decides
 all rooms in the same cycle, moves matching targets at the same time and exposes the reason
 as an entity.
+
+**What it looks like:** the overview shows each room with position, target and reason.
+
+![Overview with eight rooms, each with position, target and reason such as heat protection or manual](https://raw.githubusercontent.com/SekaiMedia/FaCo/main/docs/images/overview-en.png)
+
+Each room lists what it evaluates and what it reports itself.
+
+![Living room page with the chosen entities and the sensors of Facade Conductor](https://raw.githubusercontent.com/SekaiMedia/FaCo/main/docs/images/room-en.png)
+
+The daylight curve shows when and why day, dusk and night changed.
+
+![Brightness of the last 24 hours with both thresholds and the changes to dusk, night and day](https://raw.githubusercontent.com/SekaiMedia/FaCo/main/docs/images/daylight-en.png)
+
+Rain protection explains for each room why it applies or not.
+
+![Reason per room, below it rain and wind of the last 24 hours with the times of rain protection](https://raw.githubusercontent.com/SekaiMedia/FaCo/main/docs/images/rain-en.png)
+
+The pictures show an invented house.
 
 **Status:** stable since `2026.11.0`. Houses and rooms can be set up; daily schedule, windows, sleep, heat protection
 and manual moves are handled; each room has entities for reason, target position, window, sleep
