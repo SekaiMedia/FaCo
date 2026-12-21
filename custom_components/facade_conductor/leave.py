@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
-from homeassistant.const import STATE_HOME, STATE_ON
+from homeassistant.const import STATE_HOME, STATE_ON, STATE_UNKNOWN
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -21,7 +21,7 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.util import slugify
 
 from .const import CONF_LEAVE_CONTACTS, CONF_LEAVE_ENABLED, CONF_LEAVE_EXCLUDE_PERSONS
-from .engine import LEAVE_DONE, LEAVE_WAITING, leave_step
+from .engine import LEAVE_DONE, LEAVE_WAITING, away, leave_step
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,6 +48,11 @@ TEXTS = {
         "test": "Test message from Facade Conductor: the leaving warning will arrive on this phone.",
     },
 }
+
+
+def localized(hass: HomeAssistant, texts: dict[str, dict[str, str]], key: str, **values: Any) -> str:
+    """Text in der Sprache von Home Assistant, Deutsch oder Englisch."""
+    return texts["de" if (hass.config.language or "").startswith("de") else "en"][key].format(**values)
 
 
 def phones(hass: HomeAssistant, person_id: str) -> list[str]:
@@ -107,6 +112,7 @@ class LeaveWatcher:
         self._exclude = set(house[CONF_LEAVE_EXCLUDE_PERSONS])
         self._active = active
         self.alert: Alert | None = None
+        self._at_home: set[str] = set()  # wer zuletzt sicher zu Hause war
         self._unsubs: list[CALLBACK_TYPE] = []
 
     @property
@@ -114,12 +120,12 @@ class LeaveWatcher:
         return sorted(p for p in self.hass.states.async_entity_ids("person") if p not in self._exclude)
 
     def _text(self, key: str, **values: str) -> str:
-        lang = "de" if (self.hass.config.language or "").startswith("de") else "en"
-        return TEXTS[lang][key].format(**values)
+        return localized(self.hass, TEXTS, key, **values)
 
     async def async_start(self) -> None:
         if not self.enabled or not self.contacts:
             return
+        self._at_home = {p for p in self.persons if self.hass.states.get(p).state == STATE_HOME}
         self._unsubs.append(async_track_state_change_event(self.hass, self.persons, self._on_person))
         self._unsubs.append(async_track_state_change_event(self.hass, self.contacts, self._on_change))
         self._unsubs.append(async_track_time_interval(self.hass, self._tick, timedelta(seconds=30)))
@@ -134,7 +140,16 @@ class LeaveWatcher:
     # Lage
 
     def anyone_home(self) -> bool:
-        return any((s := self.hass.states.get(p)) and s.state == STATE_HOME for p in self.persons)
+        """Unbekannt zählt als zu Hause, ein Haus ohne Personen als bewohnt: im Zweifel ist jemand da.
+
+        Wer kein Gerät hat, ist immer unbekannt und sagt nichts; sonst wäre so ein Haus nie leer.
+        """
+        states = [
+            s
+            for p in self.persons
+            if (s := self.hass.states.get(p)) and (s.state != STATE_UNKNOWN or s.attributes.get("device_trackers"))
+        ]
+        return not states or any(not away(s.state) for s in states)
 
     def _open(self) -> tuple[list[str], list[str]]:
         doors, windows = [], []
@@ -152,10 +167,14 @@ class LeaveWatcher:
 
     @callback
     def _on_person(self, event: Event[EventStateChangedData]) -> None:
-        old, new = event.data["old_state"], event.data["new_state"]
-        left = old is not None and old.state == STATE_HOME and new is not None and new.state != STATE_HOME
-        if left and self._active() and not self.anyone_home():
-            self.alert = Alert(person=event.data["entity_id"], since=time.monotonic())
+        person, new = event.data["entity_id"], event.data["new_state"]
+        state = new.state if new else None
+        if state == STATE_HOME:
+            self._at_home.add(person)
+        elif away(state) and person in self._at_home:
+            self._at_home.discard(person)
+            if self._active() and not self.anyone_home():
+                self.alert = Alert(person=person, since=time.monotonic())
         self.hass.async_create_task(self._tick())
 
     @callback

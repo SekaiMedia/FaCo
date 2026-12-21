@@ -37,10 +37,12 @@ async def test_entfernen_raeumt_auf(hass, house, hass_storage):
     hass_storage[key] = {"version": 1, "data": {"points": [], "events": []}}
     assert await hass.config_entries.async_setup(entry.entry_id)
     await house.settle()
+    await house.tick(6)
+    assert f"{DOMAIN}.state.{entry.entry_id}" in hass_storage
     await hass.config_entries.async_remove(entry.entry_id)
     await house.settle()
     assert "facade-conductor" not in hass.data["frontend_panels"]
-    assert key not in hass_storage
+    assert not [k for k in hass_storage if k.startswith(f"{DOMAIN}.")]
     assert not er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
     # ein neuer Eintrag erbt nichts
     assert "kept" not in hass.data[DOMAIN]

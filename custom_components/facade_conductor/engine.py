@@ -267,14 +267,6 @@ def rain_in_why(
     return diff <= RAIN_IN_CONE, "blowing" if diff <= RAIN_IN_CONE else "direction", round(diff)
 
 
-def rain_in(facing: float | None, wind_from: str | None, speed: str | None, wind_min: float = WIND_CALM) -> bool:
-    """Weht der Regen ins Fenster? Wind aus der Richtung, in die das Fenster zeigt, bis 45° daneben.
-
-    Ohne Richtung oder Windmessung im Zweifel ja, bei Windstille fällt er senkrecht.
-    """
-    return rain_in_why(facing, wind_from, speed, wind_min)[0]
-
-
 def rain_in_step(last_in: float | None, blowing: bool, now: float) -> tuple[bool, float | None]:
     """Sofort an, aus erst 5 Minuten nach dem letzten „weht herein“. Gibt (weht herein, letztes Mal) zurück."""
     if blowing:
@@ -294,15 +286,23 @@ def tilt_due(target: int | None, last_sent: int | None) -> bool:
     return target is not None and target != last_sent
 
 
-WIND_UNITS = {"km/h": 1, "m/s": 3.6, "mph": 1.609, "kn": 1.852, "ft/s": 1.097}
+# Einheit: (Versatz, Faktor) nach km/h, °C oder mm/h; darin sind alle Schwellen angegeben
+UNITS = {
+    "m/s": (0, 3.6), "mph": (0, 1.609), "kn": (0, 1.852), "ft/s": (0, 1.097),
+    "°F": (-32, 5 / 9), "K": (-273.15, 1),
+    "in/h": (0, 25.4), "in/d": (0, 25.4 / 24), "mm/d": (0, 1 / 24),
+}
 
 
-def to_kmh(value: str | None, unit: str | None) -> str | None:
-    """Windmessung in km/h, egal in welcher Einheit die Station misst."""
+def to_metric(value: Any, unit: str | None) -> Any:
+    """Messwert in km/h, °C oder mm/h, egal in welcher Einheit er kommt; alles andere bleibt, wie es ist."""
+    if unit not in UNITS:
+        return value
+    offset, factor = UNITS[unit]
     try:
-        return str(float(value) * WIND_UNITS.get(unit or "km/h", 1))
+        return str(round((float(value) + offset) * factor, 3))
     except (TypeError, ValueError):
-        return None
+        return value
 
 
 def stand_still(reason: Reason, manual_hold: bool, situation_moves: bool) -> bool:
@@ -354,15 +354,17 @@ def raining(state: str | None) -> bool:
 def frost_step(active: bool, temperature: str | None, last_rain: float | None, now: float) -> bool:
     """Frostschutz: nach Regen bei 0 °C oder kälter nicht fahren, damit nichts festfriert und reißt.
 
-    Gilt, wenn es in den letzten 12 Stunden geregnet hat, und hält, bis es über 1 °C warm ist.
+    Gilt, wenn es in den letzten 12 Stunden geregnet hat, und hält, bis es über 1 °C warm ist. Ohne Messwert
+    bleibt es dabei, aber nur diese 12 Stunden, sonst stünde bei einem toten Sensor alles für immer.
     """
+    wet_lately = last_rain is not None and now - last_rain <= FROST_RAIN_WITHIN
     try:
         t = float(temperature)
     except (TypeError, ValueError):
-        return False
+        return active and wet_lately
     if active:
         return t <= 1
-    return t <= 0 and last_rain is not None and now - last_rain <= FROST_RAIN_WITHIN
+    return t <= 0 and wet_lately
 
 
 def at_least(state: str | None, threshold: float) -> bool:
@@ -490,6 +492,7 @@ def due_unreachable(down_since: dict[str, float], sent: set[str], unavailable: s
     return due
 
 
+LOST = ("unavailable", "unknown")  # Zustände einer Entität, die gerade nichts meldet
 TILTED_STATES = {"tilted", "tilt", "gekippt", "kipp"}
 OPEN_STATES = {"open", "opened", "offen", "geöffnet"}
 
@@ -634,17 +637,19 @@ HEATING_PAUSE_AFTER = 120  # Sekunden; kurzes Aufmachen hält keine Heizung an
 WINDOW_DROPOUT = 600  # so lange gilt ein Kontakt ohne Meldung als unverändert, danach als zu
 
 
-def window_holding(unsure_since: float | None, now: float) -> bool:
-    """Kontakt meldet gerade nichts (Funk-Aussetzer): bis 10 Minuten den letzten Stand halten. Länger nicht,
-    sonst bliebe eine Heizung mit leerer Batterie im Kontakt für immer pausiert."""
-    return unsure_since is not None and now - unsure_since < WINDOW_DROPOUT
+def contact_step(value: str | None, last: tuple[str | None, float] | None, now: float) -> tuple[str | None, float]:
+    """Was ein Kontakt gerade gilt und wann er das zuletzt gemeldet hat.
+
+    Meldet er nichts (Funk-Aussetzer), zählt bis 10 Minuten der letzte Stand: sonst schlösse der Rollladen vor
+    einer offenen Tür. Länger nicht, sonst bliebe die Heizung bei leerer Batterie für immer pausiert.
+    """
+    if value in LOST and last and now - last[1] < WINDOW_DROPOUT:
+        return last
+    return value, now
 
 
-def open_since_step(window: Window, since: float | None, now: float, holding: bool) -> float | None:
-    """Seit wann Fenster oder Tür offen sind. Ein Aussetzer ist kein Schließen und startet die 2 Minuten
-    bis zur Heizpause nicht neu."""
-    if holding:
-        return since
+def open_since_step(window: Window, since: float | None, now: float) -> float | None:
+    """Seit wann Fenster oder Tür offen sind."""
     if window is Window.CLOSED:
         return None
     return now if since is None else since
@@ -688,6 +693,7 @@ class CommandLog:
         self._sent: dict[str, float] = {}
         self._target: dict[str, int] = {}
         self._retried: set[str] = set()
+        self.settled: dict[str, int] = {}  # Position, ab der eine fremde Bewegung zählt
 
     def sent(self, entity_id: str, now: float, target: int | None = None) -> None:
         self._sent[entity_id] = now
@@ -716,10 +722,18 @@ class CommandLog:
         return last is not None and now - last < self.grace and self._target.get(entity_id) == target
 
     def is_manual(self, entity_id: str, old: int | None, new: int | None, now: float) -> bool:
-        if old is None or new is None or abs(new - old) <= 2:
+        """Fremde Bewegung? Gemessen ab der letzten ruhenden Position, nicht ab der letzten Meldung: manche
+        Rollläden melden unterwegs in Schritten von 1 bis 2 %, und jeder für sich sähe wie Messrauschen aus."""
+        if new is None:
             return False
         last = self._sent.get(entity_id)
-        return last is None or now - last >= self.grace
+        if old is None or (last is not None and now - last < self.grace):
+            self.settled[entity_id] = new
+            return False
+        if abs(new - self.settled.setdefault(entity_id, old)) <= 2:
+            return False
+        self.settled[entity_id] = new
+        return True
 
 
 class LuxFilter:

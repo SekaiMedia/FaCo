@@ -1,11 +1,15 @@
 """Der Taktgeber im Ganzen: Zustände in Home Assistant hinein, Fahrbefehle und Entitäten heraus."""
 
+import asyncio
+
 import pytest
 
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import floor_registry as fr
+
+from custom_components.facade_conductor.conductor import Conductor
 
 from .conftest import DOMAIN, room
 
@@ -156,8 +160,71 @@ async def test_wetterfehler_einmal_im_protokoll(house, caplog):
     await house.tick(1801)
     house.forecast(30)
     await house.tick(1801)
-    assert caplog.text.count("nicht lesbar, Hitzeschutz ruht") == 1
+    assert caplog.text.count("nicht lesbar, neuer Versuch jede Minute") == 1
     assert caplog.text.count("wieder lesbar") == 1
+
+
+async def test_vorhersage_kommt_nach_ausfall_schnell(house):
+    house.forecast(OSError())
+    await house.start(room("Küche", direction="s"), data={"weather": "weather.home"})
+    assert house.decision("küche") == (100, "schedule")
+    house.forecast(30)
+    await house.tick(60)
+    await house.tick(60)
+    assert house.decision("küche") == (70, "heat_protection")
+    # ein späterer Ausfall ändert am selben Tag nichts, am nächsten zählt der alte Wert nicht mehr
+    house.forecast(OSError())
+    await house.tick(1801)
+    assert house.decision("küche") == (70, "heat_protection")
+    house.clock("16 12:00")
+    await house.tick(60)
+    assert not house.conductor.hot
+
+
+async def test_us_einheiten(house):
+    """Gleiches Wetter wie in °C: 30 °F sind -1 °C, 50 °F sind 10 °C, 0,2 in/h sind 5 mm/h."""
+    fahrenheit = {"unit_of_measurement": "°F", "device_class": "temperature"}
+    house.set("sensor.aussen", 30, **fahrenheit)
+    house.set("sensor.innen", 68, **fahrenheit)
+    house.set("sensor.feuchte", 50)
+    house.set("sensor.regen", 0.2, unit_of_measurement="in/h")
+    house.set("weather.home", "rainy", temperature_unit="°F")
+    house.set("binary_sensor.f", "on")
+    house.forecast(50)
+    house.cover(position=30)
+    await house.start(
+        room("Küche", direction="s", cooling_sensor="sensor.innen", humidity_sensor="sensor.feuchte", window_sensor="binary_sensor.f"),
+        data={"weather": "weather.home"},
+        options={"outdoor_temp": "sensor.aussen", "rain_sensor": "sensor.regen"},
+    )
+    assert house.decision("küche") == (30, "frost")
+    assert not house.conductor.hot
+    assert not house.room("küche").warm
+    assert house.room("küche").mold == "medium"
+    assert house.room("küche").rain_why["protect"]
+
+
+async def test_nach_speichern_faehrt_nur_die_neue_einstellung(hass, house):
+    """Das Wetter antwortet langsam, dazwischen wird noch einmal gespeichert."""
+    gate, asked = asyncio.Event(), []
+
+    async def answer(call):
+        asked.append(call)
+        if len(asked) == 2:
+            await gate.wait()
+        return {"weather.home": {"forecast": [{"temperature": 10}]}}
+
+    hass.services.async_register("weather", "get_forecasts", answer, supports_response="only")
+    await house.start(room("Küche"), data={"weather": "weather.home"})
+    for day in (80, 60):
+        hass.config_entries.async_update_entry(house.entry, options={"positions": {"day": day}})
+        for _ in range(60):
+            await asyncio.sleep(0)
+    assert len(asked) == 3
+    gate.set()
+    await house.settle()
+    await house.tick()
+    assert house.sent() == [(60, ["cover.a"])]
 
 
 async def test_eckzimmer(house):
@@ -189,6 +256,42 @@ async def test_fenster_nachts(house, means, kind, state, expected):
     house.set("binary_sensor.f", state, device_class=kind)
     await house.start(room("Küche", window_sensor="binary_sensor.f", window_means=means))
     assert house.decision("küche") == expected
+
+
+async def test_kontakt_faellt_aus(house):
+    """Ein Funkaussetzer schließt den Rollladen nicht vor der offenen Tür."""
+    house.clock("23:30")
+    house.set("binary_sensor.f", "on", device_class="door")
+    await house.start(room("Küche", window_sensor="binary_sensor.f", window_means="open"))
+    house.set("binary_sensor.f", "unavailable", device_class="door")
+    await house.tick(60)
+    assert house.decision("küche") == (100, "lockout_protection")
+    assert house.sent() == []
+    # wirklich zu gilt sofort
+    house.set("binary_sensor.f", "off", device_class="door")
+    await house.tick()
+    assert house.decision("küche") == (0, "schedule")
+    # nach 10 Minuten ohne Meldung gilt sie als zu
+    house.set("binary_sensor.f", "on", device_class="door")
+    await house.tick()
+    house.set("binary_sensor.f", "unknown", device_class="door")
+    await house.tick()
+    await house.tick(601)
+    assert house.decision("küche") == (0, "schedule")
+
+
+async def test_kippsensor_faellt_aus(house):
+    """Fenster gekippt, der Kontakt daneben meldet weiter „zu“."""
+    house.set("binary_sensor.f", "off")
+    house.set("binary_sensor.k", "on")
+    house.clock("23:30")
+    await house.start(room("Küche", window_sensor="binary_sensor.f", window_tilt_sensor="binary_sensor.k"))
+    assert house.decision("küche") == (25, "window_tilted")
+    house.set("binary_sensor.k", "unavailable")
+    await house.tick(60)
+    assert house.decision("küche") == (25, "window_tilted")
+    await house.tick(601)
+    assert house.decision("küche") == (0, "schedule")
 
 
 async def test_tuer_ausdruecklich_abgewaehlt(house):
@@ -347,6 +450,89 @@ async def test_handbetrieb_bis_zur_naechsten_phase(house):
     assert house.sent() == [(0, ["cover.a"])]
 
 
+async def test_handfahrt_in_kleinen_schritten(house):
+    await house.start(room("Küche"))
+    await house.tick(1300)
+    for position in range(98, 38, -2):
+        house.cover(position=position)
+        await house.tick(1)
+    await house.tick()
+    assert house.decision("küche") == (40, "manual")
+    assert house.sent() == []
+
+
+async def test_nach_dem_probelauf_zaehlt_die_neue_stellung(house):
+    house.cover(position=20)
+    await house.start(room("Küche", positions={"day": 20}))
+    house.cover(position=95)
+    await house.mode("dry_run")
+    house.cover(position=20)
+    await house.mode("auto")
+    house.cover(position=21)
+    await house.tick()
+    assert house.sent() == []
+    assert house.room("küche").manual is None  # 1 % ist Messrauschen
+
+
+async def test_fahrt_bei_abgeschalteter_integration_zaehlt_nicht(hass, house):
+    house.cover(position=20)
+    await house.start(room("Küche", positions={"day": 20}), mode="dry_run")
+    house.cover(position=95)
+    await house.tick()
+    await hass.config_entries.async_unload(house.entry.entry_id)
+    house.cover(position=20)
+    await hass.config_entries.async_setup(house.entry.entry_id)
+    await house.settle()
+    await house.mode("auto")
+    house.cover(position=21)
+    await house.tick()
+    assert house.room("küche").manual is None
+
+
+async def test_beim_starten_schon_abgeloest(hass, house):
+    """Wird während des Lesens der Ablage neu geladen, horcht der alte Taktgeber nicht weiter."""
+    await house.start(room("Küche"))
+    late = Conductor(hass, house.entry)
+    late.async_stop()
+    await late.async_start()
+    assert late._unsubs == []
+
+
+async def restart(hass, house):
+    """Neustart von Home Assistant: der Speicher ist leer, nur die Ablage bleibt."""
+    await house.tick(6)
+    await hass.config_entries.async_unload(house.entry.entry_id)
+    hass.data[DOMAIN].pop("kept")
+    await hass.config_entries.async_setup(house.entry.entry_id)
+    await house.settle()
+    await house.tick()
+
+
+async def test_neustart_behaelt_handbetrieb(hass, house):
+    await house.start(room("Küche"), room("Bad", covers=["cover.b"]))
+    house.cover(position=40)
+    await house.tick()
+    await restart(hass, house)
+    assert house.decision("küche") == (40, "manual")
+    assert house.room("bad").manual is None
+    assert house.sent() == []
+    # hat die Tagesphase inzwischen gewechselt, ist er vorbei
+    house.clock("23:30")
+    await restart(hass, house)
+    assert house.decision("küche") == (0, "schedule")
+
+
+async def test_neustart_behaelt_alarm(hass, house):
+    house.clock("23:30")
+    await house.start(room("Küche"))
+    await house.call(DOMAIN, "alarm", position=100)
+    await restart(hass, house)
+    assert house.decision("küche") == (100, "safety")
+    await house.call(DOMAIN, "resume")
+    await restart(hass, house)
+    assert house.decision("küche") == (0, "schedule")
+
+
 async def test_handbetrieb_beenden(house):
     await house.start(room("Küche"))
     house.cover(position=40)
@@ -452,6 +638,74 @@ async def test_sicherheit(house, where, expected):
     await house.tick()
     assert house.decision("küche") == expected
     assert house.conductor.safety_active == ("binary_sensor.rauch" if where == "home" else None)
+
+
+SMOKE = {"entity": "binary_sensor.rauch", "states": ["on"], "home": 100, "away": None}
+
+
+async def test_melder_faellt_im_alarm_aus(house):
+    house.clock("23:30")
+    house.set("person.anna", "home")
+    house.set("binary_sensor.rauch", "on")
+    await house.start(room("Küche"), options={"safety": [SMOKE]})
+    house.set("binary_sensor.rauch", "unavailable")
+    await house.tick(1300)
+    assert house.decision("küche") == (100, "safety")
+    # Ende durch den Melder selbst oder von Hand
+    house.set("binary_sensor.rauch", "off")
+    await house.tick()
+    assert house.decision("küche") == (0, "schedule")
+    house.set("binary_sensor.rauch", "on")
+    await house.tick()
+    house.set("binary_sensor.rauch", "unavailable")
+    await house.tick()
+    await house.call(DOMAIN, "resume")
+    await house.tick()
+    assert house.decision("küche") == (0, "schedule")
+
+
+async def test_ausfall_selbst_als_ausloeser(house):
+    house.clock("23:30")
+    house.set("sensor.netz", "on")
+    power = {"entity": "sensor.netz", "states": ["unavailable"], "home": 100, "away": 100}
+    await house.start(room("Küche"), options={"safety": [power]})
+    assert house.decision("küche") == (0, "schedule")
+    house.set("sensor.netz", "unavailable")
+    await house.tick()
+    assert house.decision("küche") == (100, "safety")
+
+
+@pytest.mark.parametrize(
+    ("persons", "expected"),
+    [
+        ({}, 100),  # keine Personen angelegt
+        ({"anna": ("unknown", ["device_tracker.a"])}, 100),
+        ({"anna": ("unavailable", [])}, 100),
+        ({"anna": ("not_home", ["device_tracker.a"]), "bert": ("unknown", ["device_tracker.b"])}, 100),
+        ({"anna": ("not_home", ["device_tracker.a"]), "kind": ("unknown", [])}, 0),  # ohne Gerät: sagt nichts
+    ],
+)
+async def test_wer_als_zu_hause_zaehlt(house, persons, expected):
+    house.clock("23:30")
+    for name, (state, trackers) in persons.items():
+        house.set(f"person.{name}", state, device_trackers=trackers)
+    house.set("binary_sensor.rauch", "on")
+    await house.start(room("Küche"), options={"safety": [SMOKE], "vacation_after": 1})
+    assert house.decision("küche")[0] == expected
+    await house.tick(3700)
+    assert house.conductor.vacation is (expected == 0)
+
+
+async def test_frostschutz_ohne_temperatur(house):
+    house.set("sensor.aussen", -5)
+    house.set("binary_sensor.regen", "on")
+    house.cover(position=30)
+    await house.start(room("Küche"), options={"outdoor_temp": "sensor.aussen", "rain_sensor": "binary_sensor.regen"})
+    house.set("binary_sensor.regen", "off")
+    house.set("sensor.aussen", "unavailable")
+    await house.tick(60)
+    assert house.decision("küche") == (30, "frost")
+    assert house.sent() == []
 
 
 async def test_frostschutz(house):

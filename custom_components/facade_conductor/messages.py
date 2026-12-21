@@ -3,7 +3,7 @@
 Push geht an die Handys des Haushalts, wie bei der Warnung beim Verlassen. Durchsagen gehen an den
 Lautsprecher des Raums, sonst an den des Hauses, und schweigen nachts und solange jemand schläft,
 außer bei Sicherheit. Jede Push-Meldung hat „Heute nicht mehr melden“, ein nicht erreichbarer
-Rollladen zusätzlich „Erneut versuchen“ und einen Eintrag bei den Reparaturen.
+Rollladen zusätzlich einen Eintrag bei den Reparaturen.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import CONF_SPEAKER, DOMAIN, EVENTS
 from .engine import due_unreachable, may_announce
-from .leave import async_notify, phones
+from .leave import async_notify, localized, phones
 
 if TYPE_CHECKING:
     from .conductor import Room
@@ -29,7 +29,6 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 ACTION_RESUME = "FACO_RESUME_"
-ACTION_RETRY = "FACO_RETRY_"
 ACTION_MUTE = "FACO_MUTE_"
 
 TEXTS = {
@@ -37,14 +36,13 @@ TEXTS = {
         "unreachable": "{room}: {cover} ist seit 15 Minuten nicht erreichbar.",
         "manual": "{room}: Handbetrieb bis zur nächsten Tagesphase.",
         "resume": "Automatik fortsetzen",
-        "retry": "Erneut versuchen",
         "mute": "Heute nicht mehr melden",
         "safety": "Sicherheit: {trigger}. Die Rollläden fahren auf {position} Prozent.",
         "rain_door": "{room}: Regen auf die offene Tür.",
         "rain_window": "{room}: Regen auf das offene Fenster.",
         "tilted_cold": "{room}: Das Fenster ist seit 15 Minuten gekippt. Dauerkippen kostet Heizung, lieber kurz ganz öffnen.",
-        "open_cold": "{room}: Das Fenster ist seit 10 Minuten offen, draußen {outside} Grad. Stoßlüften reicht.",
-        "heat": "{room}: Draußen {outside} Grad, drinnen {inside} Grad. Fenster besser schließen.",
+        "open_cold": "{room}: Das Fenster ist seit 10 Minuten offen, draußen {outside} °C. Stoßlüften reicht.",
+        "heat": "{room}: Draußen {outside} °C, drinnen {inside} °C. Fenster besser schließen.",
         "alarm": "Alarm scharf, noch offen: {names}.",
         "humid": "{room}: Seit 2 Stunden über 65 Prozent Feuchte. Jetzt lüften, draußen ist es trockener.",
         "humid_open": "{room}: Fenster offen, aber draußen ist es schwül. Fenster zu.",
@@ -54,14 +52,13 @@ TEXTS = {
         "unreachable": "{room}: {cover} has been unreachable for 15 minutes.",
         "manual": "{room}: manual mode until the next phase of the day.",
         "resume": "Resume automatic",
-        "retry": "Try again",
         "mute": "Not again today",
         "safety": "Safety: {trigger}. The shutters move to {position} percent.",
         "rain_door": "{room}: rain on the open door.",
         "rain_window": "{room}: rain on the open window.",
         "tilted_cold": "{room}: the window has been tilted for 15 minutes. Constant tilting costs heating, better open it fully for a short time.",
-        "open_cold": "{room}: the window has been open for 10 minutes, {outside} degrees outside. A short airing is enough.",
-        "heat": "{room}: {outside} degrees outside, {inside} degrees inside. Better close the window.",
+        "open_cold": "{room}: the window has been open for 10 minutes, {outside} °C outside. A short airing is enough.",
+        "heat": "{room}: {outside} °C outside, {inside} °C inside. Better close the window.",
         "alarm": "Alarm armed, still open: {names}.",
         "humid": "{room}: above 65 percent humidity for 2 hours. Air now, it is drier outside.",
         "humid_open": "{room}: window open, but it is humid outside. Close the window.",
@@ -82,7 +79,6 @@ class Messages:
         persons: Callable[[], list[str]],
         resume: Callable[[str], None],
         quiet: Callable[[], bool],
-        retry: Callable[[str], None],
     ) -> None:
         self.hass = hass
         self.push = {e: bool(house.get(f"notify_{e}")) for e in EVENTS}
@@ -92,15 +88,13 @@ class Messages:
         self._said: dict[str, float] = {}
         self._persons = persons
         self._resume = resume
-        self._retry = retry
         self._down: dict[str, float] = {}
         self._sent: set[str] = set()
         self._muted: dict[str, date] = {}
         self._unsub: CALLBACK_TYPE | None = None
 
     def _text(self, key: str, **values: Any) -> str:
-        lang = "de" if (self.hass.config.language or "").startswith("de") else "en"
-        return TEXTS[lang][key].format(**values)
+        return localized(self.hass, TEXTS, key, **values)
 
     @callback
     def async_start(self) -> None:
@@ -137,8 +131,6 @@ class Messages:
         action = event.data.get("action") or ""
         if action.startswith(ACTION_RESUME):
             self._resume(action.removeprefix(ACTION_RESUME))
-        elif action.startswith(ACTION_RETRY):
-            self._retry(action.removeprefix(ACTION_RETRY))
         elif action.startswith(ACTION_MUTE):
             self._muted[action.removeprefix(ACTION_MUTE)] = dt_util.now().date()
 
@@ -203,7 +195,6 @@ class Messages:
                 self._text("unreachable", room=owner[cover].name, cover=name),
                 f"faco_{cover}",
                 owner[cover].speaker,
-                [{"action": f"{ACTION_RETRY}{cover}", "title": self._text("retry")}],
             )
 
     async def async_manual(self, room: Room) -> None:

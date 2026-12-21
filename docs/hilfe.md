@@ -24,7 +24,7 @@ Je Raum:
 | **Grund** | Warum der Rollladen gerade so steht | immer, unter Diagnose |
 | **Zielposition** | Wohin er soll, auch im Probelauf | immer, unter Diagnose |
 | **Nächste Fahrt** | Nächster Nachtbeginn oder Morgen. Die Dämmerung hängt vom Licht ab und steht nicht dabei | mit Rollladen, unter Diagnose |
-| **Handbetrieb** | An, solange die Automatik den Raum in Ruhe lässt. Ausschalten gibt ihn zurück | immer |
+| **Handbetrieb** | An, solange die Automatik den Raum in Ruhe lässt, längstens bis zur nächsten Tagesphase und auch über einen Neustart hinweg. Ausschalten gibt ihn zurück | immer |
 | **Rollläden** | Alle Rollläden des Raums zusammen, auch für Sprache | mit Rollladen |
 | **Fenster** | Zu, gekippt oder offen, wie es in die Entscheidung eingeht | mit Fensterkontakt |
 | **Heizung pausieren** | An, wenn das Fenster seit 2 Minuten offen ist | mit Fensterkontakt |
@@ -48,9 +48,21 @@ Wer über eine dieser Gruppen fährt, setzt die Räume in Handbetrieb.
 - Fenster, Türen, Schlafen, Sicherheit, Situationen, Wecker und Sonnenstand wirken nach 2 Sekunden.
 - Temperatur und Helligkeit werden einmal in der Minute gelesen. Die Helligkeit zählt als Mittel
   über 10 Minuten.
-- Die Wettervorhersage wird alle 30 Minuten geholt.
+- Die Wettervorhersage wird alle 30 Minuten geholt, nach einem Fehler jede Minute. Bis dahin gilt die
+  letzte von heute.
 - Kommt ein Rollladen nicht an, geht der Befehl nach einer Minute noch einmal hinaus. Meldet er sich
   15 Minuten lang nicht, steht er bei den Reparaturen.
+
+## Wenn ein Sensor nichts meldet
+
+- **Fenster und Türen:** Bis zu 10 Minuten gilt der letzte Stand, auch für die Fahrten. Danach zählt das
+  Fenster als zu.
+- **Rauchmelder und andere Auslöser:** Fällt einer aus, während er ausgelöst hat, bleibt der Alarm bestehen,
+  bis er sich wieder meldet oder die Aktion `facade_conductor.resume` ohne `entity_id` ihn beendet.
+- **Personen:** Unbekannt zählt als zu Hause. Wer kein Gerät zugeordnet hat, zählt nicht mit. Ohne solche
+  Personen gilt das Haus als bewohnt.
+- **Außentemperatur:** Ein aktiver Frostschutz bleibt bis 12 Stunden nach dem letzten Regen.
+- **Temperatur und Feuchte im Raum:** Lüftungsempfehlung und Schimmelrisiko sind so lange nicht verfügbar.
 
 Nichts davon verlässt das Haus, außer dem, was deine Wetter-Integration und die Karte zum Festlegen
 der Fensterrichtung abrufen.

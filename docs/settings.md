@@ -59,11 +59,14 @@ Conductor with "Configure". Positions are percentages: 0 is closed, 100 is open.
 
 ### Weather: frost, rain, wind
 
+Sensors may also measure in °F, in/h, m/s or mph, Facade Conductor converts them. The thresholds are
+always in °C, mm/h and km/h.
+
 | Setting | Meaning | Default |
 |---|---|---|
 | **Outdoor temperature** | For frost protection, evening cooling and room climate | empty |
 | **Outdoor humidity** | For ventilation advice and mould risk | empty |
-| **Rain** | Rain rate in mm/h or a rain detector, for frost and rain protection | empty |
+| **Rain** | Rain rate, for example in mm/h, or a rain detector, for frost and rain protection | empty |
 | **Rain protection from rain rate (mm/h)** | From then on a tilted window is protected, a fully open one at any rain | 2.5 |
 | **Wind direction** | Rain only counts when it blows at the window | empty |
 | **Wind speed** | Wind speed, not the gusts | empty |

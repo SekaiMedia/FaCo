@@ -24,7 +24,7 @@ Per room:
 | **Reason** | Why the shutter is where it is | always, under diagnostics |
 | **Target position** | Where it should go, also in dry run | always, under diagnostics |
 | **Next move** | Next start of the night or morning. Dusk depends on the light and is not included | with a shutter, under diagnostics |
-| **Manual** | On while the automation leaves the room alone. Turning it off hands the room back | always |
+| **Manual** | On while the automation leaves the room alone, at most until the next phase of the day and also across a restart. Turning it off hands the room back | always |
 | **Shutters** | All shutters of the room together, also for voice | with a shutter |
 | **Window** | Closed, tilted or open, as it counts for the decision | with a window contact |
 | **Pause heating** | On when the window has been open for 2 minutes | with a window contact |
@@ -47,9 +47,21 @@ Moving one of these groups puts its rooms into manual mode.
 
 - Windows, doors, sleep, safety, situations, alarm clock and sun position take effect after 2 seconds.
 - Temperature and brightness are read once a minute. Brightness counts as a 10 minute average.
-- The weather forecast is fetched every 30 minutes.
+- The weather forecast is fetched every 30 minutes, after an error every minute. Until then the last
+  one from today counts.
 - If a shutter does not arrive, the command is sent once more after a minute. If it does not respond
   for 15 minutes, it shows up in Repairs.
+
+## When a sensor reports nothing
+
+- **Windows and doors:** the last state counts for up to 10 minutes, for the moves too. After that the
+  window counts as closed.
+- **Smoke detectors and other triggers:** if one fails while it is triggered, the alarm stays until it
+  reports again or the action `facade_conductor.resume` without `entity_id` ends it.
+- **Persons:** unknown counts as at home. A person without a device does not count. Without such persons
+  the house counts as occupied.
+- **Outdoor temperature:** active frost protection stays until 12 hours after the last rain.
+- **Temperature and humidity in the room:** ventilation advice and mould risk are unavailable meanwhile.
 
 None of this leaves the house, except what your weather integration and the map for the window
 direction request.

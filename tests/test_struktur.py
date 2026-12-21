@@ -96,12 +96,12 @@ class Struktur(unittest.TestCase):
         sensor = (BASE / "binary_sensor.py").read_text(encoding="utf-8")
         self.assertIn("HeatingPauseSensor(conductor, room) for room in conductor.rooms if room.window_sensor", sensor)
         conductor = (BASE / "conductor.py").read_text(encoding="utf-8")
-        self.assertRegex(conductor, r"if not holding:\n\s+room\.heating_pause = heating_paused\(window, room\.window_since, stamp\)")
+        self.assertRegex(conductor, r"\n            room\.heating_pause = heating_paused\(window, room\.window_since, stamp\)")
         # sonst wird der Sensor nie neu geschrieben: nach 2 Minuten ändert sich außer der Pause nichts
         snapshot = re.search(r"snapshot = \((.*?)\n        \)", conductor, re.S).group(1)
         self.assertIn("r.heating_pause", snapshot)
         keep = re.search(r"KEEP_ROOM = \((.*?)\)", conductor, re.S).group(1)
-        for name in ("window_since", "window_unsure_since", "heating_pause"):
+        for name in ("contacts", "window_since", "heating_pause"):
             self.assertIn(f'"{name}"', keep)
         # gilt auch bei ausgeschalteter Betriebsart: verfügbar hängt nicht am Modus
         avail = re.search(r"class HeatingPauseSensor.*?def available.*?return (.*?)\n", sensor, re.S).group(1)
@@ -132,7 +132,16 @@ class Struktur(unittest.TestCase):
         source = (BASE / "conductor.py").read_text(encoding="utf-8")
         start = re.search(r"\n    async def async_start\(self\).*?\n    @callback", source, re.S).group(0)
         self.assertRegex(start, r"if not self\.daylog\.loaded:\n.*async_load\(\).*\n.*\n\s+self\.daylog\.loaded = True")
-        self.assertRegex(source, re.compile(r"def _save_daylog\(self\).{0,200}?if self\.daylog\.loaded and self\.daylog\.save_due", re.S))
+        self.assertRegex(source, re.compile(r"def _save_log\(self.{0,250}?if log\.loaded and log\.save_due", re.S))
+
+    def test_veroeffentlicht_erst_nach_allen_pruefungen(self):
+        flows = BASE.parents[1] / ".github" / "workflows"
+        release, checks = ((flows / f"{n}.yml").read_text(encoding="utf-8") for n in ("release", "validate"))
+        self.assertIn("uses: ./.github/workflows/validate.yml\n    permissions:\n      contents: read", release)
+        self.assertRegex(release, r"\n  release:\n    needs: checks\n")
+        self.assertIn("  workflow_call:", checks)
+        for job in ("tests", "tests_ha", "hassfest", "hacs"):
+            self.assertIn(f"\n  {job}:\n", checks)
 
     def test_kein_deviceinfo_entpacken(self):
         # **device_info ist seit Home Assistant 2026.12 abgekündigt und bricht in 2027.12

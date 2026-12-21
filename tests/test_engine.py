@@ -36,13 +36,12 @@ from facade_engine import (  # noqa: E402
     window_state,
     heating_paused,
     open_since_step,
-    window_holding,
     stand_still,
     tilt_due,
-    to_kmh,
+    to_metric,
+    contact_step,
     lagged_phase,
     rain_at_least,
-    rain_in,
     rain_in_step,
     rain_in_why,
     rain_min,
@@ -305,22 +304,23 @@ class Werkzeuge(unittest.TestCase):
         self.assertFalse(heating_paused(W.OPEN, None, 5000))
 
     def test_fenster_aussetzer_ist_kein_schliessen(self):
-        # Kontakt offen ab 0, Funkaussetzer von 60 bis 90 s (Zustand gilt als zu), dann wieder offen
-        W, since, unsure = Window, None, None
+        # Kontakt offen ab 0, Funkaussetzer von 60 bis 90 s, dann wieder offen
+        W, since, last = Window, None, None
         trace = []
-        for now, window, bad in ((0, W.OPEN, False), (60, W.CLOSED, True), (90, W.OPEN, False), (130, W.OPEN, False)):
-            unsure = (unsure or now) if bad else None
-            holding = window_holding(unsure, now)
-            since = open_since_step(window, since, now, holding)
+        for now, value in ((0, "on"), (60, "unavailable"), (90, "on"), (130, "on")):
+            last = contact_step(value, last, now)
+            window = window_state(last[0], None, W.OPEN)
+            since = open_since_step(window, since, now)
             trace.append((since, heating_paused(window, since, now)))
         self.assertEqual([s for s, _ in trace], [0, 0, 0, 0])  # die 2 Minuten laufen weiter
         self.assertTrue(trace[-1][1])
         # wirklich geschlossen: sofort vorbei
-        self.assertIsNone(open_since_step(W.CLOSED, 0, 200, False))
+        self.assertIsNone(open_since_step(W.CLOSED, 0, 200))
         # meldet der Kontakt länger als 10 Minuten nichts, gilt er als zu: keine Heizpause für immer
-        self.assertTrue(window_holding(100, 699))
-        self.assertFalse(window_holding(100, 700))
-        self.assertIsNone(open_since_step(W.CLOSED, 0, 700, window_holding(100, 700)))
+        self.assertEqual(contact_step("unknown", ("on", 100), 699), ("on", 100))
+        self.assertEqual(contact_step("unknown", ("on", 100), 700), ("unknown", 700))
+        self.assertEqual(contact_step("off", ("on", 100), 101), ("off", 101))  # wirklich zu gilt sofort
+        self.assertEqual(contact_step("unavailable", None, 5), ("unavailable", 5))  # noch nie gemeldet
 
     def test_tagesprotokoll_speichern_gedrosselt(self):
         # gedrosselt, nicht verschoben: auch bei einem Punkt je Minute kommt alle 10 Minuten ein Schreiben
@@ -357,7 +357,9 @@ class Werkzeuge(unittest.TestCase):
         self.assertFalse(frost_step(False, "0.5", 0, hour))  # nicht kalt genug
         self.assertTrue(frost_step(True, "0.8", 0, 30 * hour))  # Eis hält, bis es taut
         self.assertFalse(frost_step(True, "1.5", 0, 30 * hour))
-        self.assertFalse(frost_step(True, "unavailable", 0, hour))
+        self.assertTrue(frost_step(True, "unavailable", 0, 12 * hour))  # Sensor weg: Schutz bleibt
+        self.assertFalse(frost_step(True, "unavailable", 0, 13 * hour))  # aber nicht für immer
+        self.assertFalse(frost_step(False, "unavailable", 0, hour))
         self.assertTrue(raining("0.3"))
         self.assertTrue(raining("on"))
         self.assertFalse(raining("0.0"))
@@ -374,11 +376,11 @@ class Werkzeuge(unittest.TestCase):
         self.assertIsNone(safety_trigger(triggers, {"binary_sensor.rauch": "on"}, False))
 
     def test_regen_weht_hinein(self):
-        self.assertTrue(rain_in(180, "190", "20"))  # Büro Süd, Wind aus 190°
-        self.assertFalse(rain_in(180, "10", "20"))  # Wind von der anderen Seite
-        self.assertTrue(rain_in(0, "350", "20"))  # über Norden hinweg
-        self.assertFalse(rain_in(180, "180", "2"))  # windstill: Regen fällt senkrecht
-        self.assertTrue(rain_in(180, None, None))  # ohne Messung im Zweifel schützen
+        self.assertTrue(rain_in_why(180, "190", "20")[0])  # Büro Süd, Wind aus 190°
+        self.assertFalse(rain_in_why(180, "10", "20")[0])  # Wind von der anderen Seite
+        self.assertTrue(rain_in_why(0, "350", "20")[0])  # über Norden hinweg
+        self.assertFalse(rain_in_why(180, "180", "2")[0])  # windstill: Regen fällt senkrecht
+        self.assertTrue(rain_in_why(180, None, None)[0])  # ohne Messung im Zweifel schützen
 
     def test_regen_warum(self):
         self.assertEqual(rain_in_why(180, "195", "15"), (True, "blowing", 15))
@@ -460,12 +462,14 @@ class Werkzeuge(unittest.TestCase):
         self.assertTrue(tilt_due(100, 45))  # neues Ziel, etwa Hitze vorbei
         self.assertFalse(tilt_due(None, 45))
 
-    def test_wind_in_kmh(self):
-        self.assertEqual(float(to_kmh("20", "m/s")), 72)
-        self.assertEqual(float(to_kmh("50", "km/h")), 50)
-        self.assertEqual(float(to_kmh("10", None)), 10)
-        self.assertAlmostEqual(float(to_kmh("10", "kn")), 18.52)
-        self.assertIsNone(to_kmh("unavailable", "m/s"))
+    def test_einheiten(self):
+        for value, unit, want in (("20", "m/s", 72), ("50", "km/h", 50), ("10", None, 10), ("10", "kn", 18.52),
+                                  ("32", "°F", 0), ("75.2", "°F", 24), ("-3", "°C", -3), ("273.15", "K", 0),
+                                  ("0.2", "in/h", 5.08), ("24", "mm/d", 1), ("2.5", "mm/h", 2.5)):
+            with self.subTest(value=value, unit=unit):
+                self.assertAlmostEqual(float(to_metric(value, unit)), want)
+        self.assertEqual(to_metric("unavailable", "°F"), "unavailable")
+        self.assertEqual(to_metric("on", None), "on")
 
     def test_stehen_bleiben(self):
         self.assertTrue(stand_still(R.FROST, False, True))
@@ -590,8 +594,11 @@ class Werkzeuge(unittest.TestCase):
         log.sent("c", now=10)
         self.assertFalse(log.is_manual("c", 100, 25, now=60))  # eigene Fahrt
         self.assertTrue(log.is_manual("c", 25, 60, now=200))  # später von Hand
-        self.assertFalse(log.is_manual("c", 25, 26, now=300))  # Messrauschen
+        self.assertFalse(log.is_manual("c", 60, 61, now=300))  # Messrauschen
         self.assertFalse(log.is_manual("c", None, 26, now=300))  # Neustart
+        # manche melden unterwegs jeden kleinen Schritt: zusammen ist es trotzdem eine Handfahrt
+        steps = [log.is_manual("c", p + 1, p, now=400) for p in range(25, 19, -1)]
+        self.assertEqual(steps, [False, False, True, False, False, True])
 
     def test_waehrend_der_fahrt_nicht_nachsenden(self):
         log = CommandLog(grace=120)

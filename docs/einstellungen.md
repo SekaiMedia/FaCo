@@ -59,11 +59,14 @@ Dienste, Facade Conductor bei „Konfigurieren“ ändern. Positionen sind Proze
 
 ### Wetter: Frost, Regen, Wind
 
+Sensoren dürfen auch in °F, in/h, m/s oder mph messen, Facade Conductor rechnet um. Die Schwellen stehen
+immer in °C, mm/h und km/h.
+
 | Einstellung | Bedeutung | Vorgabe |
 |---|---|---|
 | **Außentemperatur** | Für Frostschutz, Abendkühlung und Raumklima | leer |
 | **Außenfeuchte** | Für Lüftungsempfehlung und Schimmelrisiko | leer |
-| **Regen** | Regenstärke in mm/h oder ein Regenmelder, für Frost- und Regenschutz | leer |
+| **Regen** | Regenstärke, etwa in mm/h, oder ein Regenmelder, für Frost- und Regenschutz | leer |
 | **Regenschutz ab Regenstärke (mm/h)** | Ab dann schützt ein gekipptes Fenster, ein ganz offenes bei jedem Regen | 2,5 |
 | **Windrichtung** | Regen zählt nur, wenn er auf das Fenster weht | leer |
 | **Windstärke** | Windgeschwindigkeit, nicht die Böen | leer |

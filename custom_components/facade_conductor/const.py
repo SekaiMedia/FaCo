@@ -36,7 +36,6 @@ CONF_COLD_BELOW = "cold_below"
 CONF_ALARM_PANEL = "alarm_panel"
 # Ereignisse für Meldungen; je Ereignis notify_<e> für Push und announce_<e> für Durchsage
 EVENTS = ["unreachable", "manual", "safety", "rain", "window", "alarm", "climate"]
-RAIN_LEVEL_OPTIONS = ["light", "moderate", "heavy"]
 CONF_WIND_DIRECTION = "wind_direction"
 CONF_WIND_SPEED = "wind_speed"
 CONF_WIND_GUST = "wind_gust"

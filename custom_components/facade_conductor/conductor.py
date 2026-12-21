@@ -90,6 +90,7 @@ from .const import (
 )
 from .engine import (
     DIRECTIONS,
+    LOST,
     CommandLog,
     DayLog,
     Decision,
@@ -109,11 +110,11 @@ from .engine import (
     direction_range,
     may_move,
     frost_step,
+    contact_step,
     heating_paused,
     gloomy_phase,
     lagged_phase,
     open_since_step,
-    window_holding,
     mold_risk,
     next_change,
     phase_for,
@@ -127,7 +128,7 @@ from .engine import (
     situation_hold,
     stand_still,
     tilt_due,
-    to_kmh,
+    to_metric,
     sleep_on,
     still_asleep,
     wake_phase,
@@ -150,14 +151,16 @@ SUN = "sun.sun"
 # Speichern im Panel lädt die Integration neu. Was der Takt sich gemerkt hat, soll das überstehen:
 # sonst endet der Handbetrieb, ein gefrorener Rollladen fährt, ein geweckter Raum schließt wieder.
 KEEP_HOUSE = ("phase", "shown_phase", "_phase_changed", "frost", "_last_rain", "_last_heavy", "wind", "_last_strong",
-              "_away_since", "_log", "_tilt_sent", "_armed", "external_alarm", "daylog", "rainlog")
+              "_away_since", "_log", "_tilt_sent", "_armed", "external_alarm", "daylog", "rainlog", "_safety_trigger",
+              "_safety_states", "_high", "_loaded")
 KEEP_ROOM = ("manual", "manual_hold", "last_auto_move", "woken_until", "rain_warned", "last_rain_in", "vacation_phase", "warm",
-             "last_asleep", "situation", "held", "window_since", "window_unsure_since", "heating_pause", "hinted",
-             "humid_since", "mold_high",
-             "mold_day")
+             "last_asleep", "situation", "held", "contacts", "window_since", "heating_pause",
+             "hinted", "humid_for", "mold_high", "mold_day")
+
+
 def daylog_store(hass: HomeAssistant, entry_id: str, kind: str = "daylight") -> Store:
-    """Ablage einer Kurve (Tageslicht, Regen und Wind): übersteht einen Neustart, auch wenn der Recorder
-    die Sensoren nicht aufzeichnet.
+    """Ablage einer Kurve (Tageslicht, Regen und Wind) oder des Merkzustands („state“): übersteht einen
+    Neustart, auch wenn der Recorder die Sensoren nicht aufzeichnet.
 
     Eine Instanz je Eintrag und Kurve über alle Neuladen hinweg: Löschen beim Entfernen erreicht so auch ein
     noch ausstehendes Schreiben, das sonst die Datei gleich wieder anlegte.
@@ -171,6 +174,12 @@ def daylog_store(hass: HomeAssistant, entry_id: str, kind: str = "daylight") -> 
 HUMID_ABOVE = 65
 HUMID_AFTER = 7200
 MOLD_AFTER = 6 * 3600
+
+
+def _wake_end(now: Any) -> float:
+    """Bis wann ein geweckter Raum wach bleibt: mittags, am Nachmittag eine Stunde."""
+    noon = now.replace(hour=12, minute=0, second=0, microsecond=0).timestamp()
+    return noon if now.timestamp() < noon else now.timestamp() + 3600
 
 
 def _hours(value: str | None) -> float | None:
@@ -194,14 +203,14 @@ class Room:
     humidity_sensor: str | None = None
     wall_sensor: str | None = None
     insulation: float = DEFAULT_INSULATION
+    contacts: dict[str, tuple[str | None, float]] = field(default_factory=dict)  # letzter Stand je Kontakt, wann gemeldet
     window_since: float | None = None  # seit wann das Fenster offen ist, für die Hinweise
     heating_pause: bool = False  # Fenster lange genug offen: Heizautomationen fragen das ab
-    window_unsure_since: float | None = None  # seit wann der Kontakt nichts meldet
     hinted: set[str] = field(default_factory=set)  # schon gegebene Hinweise, bis das Fenster wieder zu ist
-    humid_since: float | None = None
+    humid_for: float = 0  # Sekunden über 65 % Feuchte am Stück, Ausfälle des Sensors zählen nicht mit
     mold_high: float = 0  # Sekunden mit hohem Schimmelrisiko heute
     mold_day: Any = None
-    climate_at: float | None = None
+    climate_at: float | None = None  # letzte vollständige Messung
     advice: str | None = None  # Lüftungsempfehlung
     humidity_after: float | None = None
     absolute: float | None = None
@@ -260,6 +269,7 @@ class Conductor:
         # shortcut: Regen nur seit dem Start gemerkt; nach einem Neustart greift Frostschutz erst beim nächsten Regen
         self._last_rain: float | None = None
         self._safety_trigger: str | None = None
+        self._safety_states: dict[str, str] = {}  # letzter echter Zustand je Auslöser
         self._last_heavy: float | None = None  # letzter Regen ab der gewählten Stufe
         self.wind = False
         self._last_strong: float | None = None
@@ -270,7 +280,12 @@ class Conductor:
         self._phase_changed = 0.0
         self._lock = asyncio.Lock()
         self._snapshot: Any = None
-        self._hot = False
+        self._high: tuple[Any, str, float] | None = None  # Höchstwert: Tag, Wetter-Entität, °C
+        # Handbetrieb und Alarm überstehen einen Neustart von Home Assistant
+        self._state_store = daylog_store(hass, entry.entry_id, "state")
+        self._saved: dict[str, Any] | None = None
+        self._loaded = False
+        self._stopped = False
         self._forecast_failed = False  # schon im Protokoll gemeldet
         self._log = CommandLog()
         self._listeners: list[Callable[[], None]] = []
@@ -281,7 +296,7 @@ class Conductor:
         self._armed = False
         self.hub_id: str | None = None  # Geräte-id des Hausgeräts, für via_device_id
         self.external_alarm: int | None = None  # Aktion facade_conductor.alarm
-        self.messages = Messages(hass, house, lambda: self.leave.persons, self._resume, self._quiet, self._retry)
+        self.messages = Messages(hass, house, lambda: self.leave.persons, self._resume, self._quiet)
         self.rooms = [
             self._room(sub.subentry_id, sub.title, dict(sub.data))
             for sub in entry.subentries.values()
@@ -294,6 +309,7 @@ class Conductor:
                 for name, value in kept["rooms"].get(room.subentry_id, {}).items():
                     setattr(room, name, value)
             self.messages.restore(kept["messages"])
+            self.leave.alert = kept["leave"]
 
     def _room(self, subentry_id: str, name: str, data: dict[str, Any]) -> Room:
         overrides = {k: v for k, v in data.get(CONF_POSITIONS, {}).items() if v is not None}
@@ -353,6 +369,13 @@ class Conductor:
             if data := await self._rainlog_store.async_load():
                 self.rainlog.load(data, dt_util.utcnow().timestamp())
             self.rainlog.loaded = True
+        if not self._loaded:
+            if data := await self._state_store.async_load():
+                self._recall(data)
+            self._loaded = True
+        if self._stopped:  # während des Lesens neu geladen: der Nachfolger übernimmt
+            return
+        self._log.settled.clear()
         # Personen zählen für „jemand zu Hause“ bei der Sicherheit
         watched = [SUN, *(t["entity"] for t in self.safety), *(self.leave.persons if self.safety else [])]
         weather = (CONF_LUX_SENSOR, CONF_OUTDOOR_TEMP, CONF_RAIN_SENSOR, CONF_WIND_DIRECTION, CONF_WIND_SPEED, CONF_WIND_GUST)
@@ -387,12 +410,36 @@ class Conductor:
         await self._refresh_forecast()
         await self.async_evaluate()
 
+    def _recall(self, data: dict[str, Any]) -> None:
+        """Stand vor dem Neustart. Die Phase gehört dazu: hat sie inzwischen gewechselt, endet der Handbetrieb.
+
+        shortcut: ein Neustart erst am nächsten Tag in derselben Phase gilt als derselbe Tag.
+        """
+        self.phase = Phase(data["phase"])
+        if self.external_alarm is None:
+            self.external_alarm = data["alarm"]
+        for room in self.rooms:
+            if self.mode == MODE_AUTO and room.manual is None and room.subentry_id in data["manual"]:
+                room.manual, room.manual_hold = data["manual"][room.subentry_id]
+
+    def _remember(self) -> None:
+        state = {
+            "phase": self.phase.value,
+            "alarm": self.external_alarm,
+            "manual": {r.subentry_id: [r.manual, r.manual_hold] for r in self.rooms if r.manual is not None},
+        }
+        if state != self._saved:
+            self._saved = state
+            self._state_store.async_delay_save(lambda: state, 5)
+
     @callback
     def async_stop(self) -> None:
+        self._stopped = True
         self.hass.data.setdefault(DOMAIN, {})["kept"] = {
             "house": {name: getattr(self, name) for name in KEEP_HOUSE},
             "rooms": {r.subentry_id: {name: getattr(r, name) for name in KEEP_ROOM} for r in self.rooms},
             "messages": self.messages.kept(),
+            "leave": self.leave.alert,
         }
         self.leave.async_stop()
         self.messages.async_stop()
@@ -433,14 +480,6 @@ class Conductor:
         self._schedule()
 
     @callback
-    def _retry(self, cover: str) -> None:
-        """Knopf „Erneut versuchen“: das letzte Ziel noch einmal schicken."""
-        if (target := self._log.target(cover)) is not None:
-            self._task(
-                self.hass.services.async_call("cover", "set_cover_position", {"position": target}, target={"entity_id": cover})
-            )
-
-    @callback
     def async_service(self, service: str, data: dict[str, Any]) -> None:
         """Aktionen für andere Automationen; ohne Entitäten gilt eine Aktion für alle Räume."""
         ent_reg = er.async_get(self.hass)
@@ -460,11 +499,10 @@ class Conductor:
             if service in ("pause", "resume"):
                 self.set_manual(room, service == "pause")
             elif service == "wake":
-                now = dt_util.now()
-                noon = now.replace(hour=12, minute=0, second=0, microsecond=0).timestamp()
-                room.woken_until = noon if now.timestamp() < noon else now.timestamp() + 3600
+                room.woken_until = _wake_end(dt_util.now())
         if service == "resume" and not chosen:
             self.external_alarm = None
+            self._safety_states.clear()  # auch ein ausgefallener Melder hält den Alarm dann nicht mehr
         self._schedule()
 
     @property
@@ -507,17 +545,18 @@ class Conductor:
         if entity_id == self.house.get(CONF_WIND_GUST) and not self.wind:
             # Böen ändern sich ständig; neu gerechnet wird nur, wenn gerade ein Sturm beginnt
             storm, self._last_strong = wind_step(
-                self._last_strong, self._kmh(CONF_WIND_GUST), float(self.house[CONF_WIND_LIMIT]), time.monotonic()
+                self._last_strong, self._value(entity_id), float(self.house[CONF_WIND_LIMIT]), time.monotonic()
             )
             if storm:
                 self._schedule()
             return
         if entity_id in self._slow:
             return
-        # Im Probelauf fährt FaCo nie selbst, jede Fahrt käme von alten Automationen und wäre kein Handbetrieb
-        if entity_id.startswith("cover.") and self.mode == MODE_AUTO:
+        if entity_id.startswith("cover."):
             old, new = event.data["old_state"], event.data["new_state"]
-            if self._log.is_manual(entity_id, _position(old), _position(new), time.monotonic()):
+            moved = self._log.is_manual(entity_id, _position(old), _position(new), time.monotonic())
+            # Im Probelauf fährt FaCo nie selbst, jede Fahrt käme von alten Automationen und wäre kein Handbetrieb
+            if moved and self.mode == MODE_AUTO:
                 for room in self.rooms:
                     if entity_id in room.covers:
                         if room.manual is None:
@@ -538,6 +577,17 @@ class Conductor:
 
     async def _on_interval(self, _now: Any = None) -> None:
         await self.async_evaluate()
+        if self._forecast_failed:
+            await self._refresh_forecast()
+
+    @property
+    def hot(self) -> bool:
+        """Heißer Tag? Es zählt die letzte gelesene Vorhersage von heute, auch wenn eine spätere Abfrage scheitert."""
+        return (
+            self._high is not None
+            and self._high[:2] == (dt_util.now().date(), self.house.get(CONF_WEATHER))
+            and self._high[2] > float(self.house[CONF_HOT_TEMPERATURE])
+        )
 
     @callback
     def _task(self, coro: Any) -> None:
@@ -547,7 +597,6 @@ class Conductor:
     async def _refresh_forecast(self, _now: Any = None) -> None:
         weather = self.house.get(CONF_WEATHER)
         if not weather:
-            self._hot = False
             return
         try:
             response = await self.hass.services.async_call(
@@ -559,15 +608,16 @@ class Conductor:
                 return_response=True,
             )
             high = response[weather]["forecast"][0]["temperature"]
-            self._hot = float(high) > float(self.house[CONF_HOT_TEMPERATURE])
+            state = self.hass.states.get(weather)
+            unit = state.attributes.get("temperature_unit") if state else None
+            self._high = (dt_util.now().date(), weather, float(to_metric(high, unit)))
             if self._forecast_failed:
                 self._forecast_failed = False
                 _LOGGER.info("Wetterprognose von %s wieder lesbar", weather)
-        except Exception:  # noqa: BLE001 - ohne Prognose kein Hitzeschutz, aber weiterlaufen
-            if not self._forecast_failed:  # alle 30 Minuten dieselbe Zeile hülfe niemandem
+        except Exception:  # noqa: BLE001 - weiterlaufen, der Minutentakt fragt erneut
+            if not self._forecast_failed:  # jede Minute dieselbe Zeile hülfe niemandem
                 self._forecast_failed = True
-                _LOGGER.warning("Wetterprognose von %s nicht lesbar, Hitzeschutz ruht", weather)
-            self._hot = False
+                _LOGGER.warning("Wetterprognose von %s nicht lesbar, neuer Versuch jede Minute", weather)
 
     def _dark(self) -> bool:
         if lux := self.house.get(CONF_LUX_SENSOR):
@@ -579,23 +629,22 @@ class Conductor:
                 pass  # Sensor fehlt: Sonnenstand nehmen
             else:
                 self.daylog.add(dt_util.utcnow().timestamp(), value, self._lux.mean)
-                self._save_daylog()
+                self._save_log(self.daylog, self._daylog_store)
                 return dark
         sun = self.hass.states.get(SUN)
         return sun is not None and sun.state == "below_horizon"
 
-    def _save_daylog(self) -> None:
+    def _save_log(self, log: DayLog, store: Store) -> None:
         # höchstens alle 10 Minuten sofort schreiben; ein sauberes Beenden schreibt Home Assistant ohnehin
-        if self.daylog.loaded and self.daylog.save_due(dt_util.utcnow().timestamp()):
-            self._daylog_store.async_delay_save(self.daylog.dump)
+        if log.loaded and log.save_due(dt_util.utcnow().timestamp()):
+            store.async_delay_save(log.dump)
 
-    def _save_rainlog(self) -> None:
-        if self.rainlog.loaded and self.rainlog.save_due(dt_util.utcnow().timestamp()):
-            self._rainlog_store.async_delay_save(self.rainlog.dump)
-
-    def _window(self, room: Room) -> Window:
-        tilt = self._value(room.tilt_sensor) if room.tilt_sensor else None
-        return window_state(self._value(room.window_sensor), tilt, room.window_means)
+    def _window(self, room: Room, stamp: float) -> Window:
+        room.contacts = {
+            e: contact_step(self._value(e), room.contacts.get(e), stamp) for e in (room.window_sensor, room.tilt_sensor) if e
+        }
+        contact, tilt = (room.contacts[e][0] if e else None for e in (room.window_sensor, room.tilt_sensor))
+        return window_state(contact, tilt, room.window_means)
 
     def _number(self, entity_id: str | None) -> float | None:
         try:
@@ -655,12 +704,9 @@ class Conductor:
         return state is not None and state.attributes.get("device_class") == "curtain"
 
     def _value(self, entity_id: str | None) -> str | None:
+        """Zustand einer Entität, Messwerte in °C, km/h und mm/h."""
         state = self.hass.states.get(entity_id) if entity_id else None
-        return state.state if state else None
-
-    def _kmh(self, key: str) -> str | None:
-        state = self.hass.states.get(self.house.get(key) or "")
-        return to_kmh(state.state, state.attributes.get("unit_of_measurement")) if state else None
+        return to_metric(state.state, state.attributes.get("unit_of_measurement")) if state else None
 
     def _warm(self, room: Room) -> bool:
         room.warm = warm_step(
@@ -680,7 +726,9 @@ class Conductor:
     async def async_evaluate(self) -> None:
         # Takt und gebündelte Ereignisse dürfen sich nicht überholen
         async with self._lock:
-            await self._evaluate()
+            # nach dem Neuladen fährt nur noch der Nachfolger, sonst käme die alte Einstellung hinterher
+            if not self._stopped:
+                await self._evaluate()
 
     async def _evaluate(self) -> None:
         now = dt_util.now()
@@ -696,7 +744,7 @@ class Conductor:
             pair = (shown, self.shown_phase)
             cause = "start" if self.shown_phase is None else "light" if Phase.DAY in pair and Phase.NIGHT not in pair else "time"
             self.daylog.phase(now.timestamp(), shown.value, cause)
-            self._save_daylog()
+            self._save_log(self.daylog, self._daylog_store)
             self.shown_phase = shown
         if phase != self.phase:
             # neue Tagesphase beendet den Handbetrieb; dunkler Tag und Dämmerung zählen hier als eine
@@ -704,10 +752,15 @@ class Conductor:
                 room.manual = None
             self.phase = phase
             self._phase_changed = time.monotonic()
-        house = House(phase, hour, hot=self._hot, sun_azimuth=azimuth)
+        house = House(phase, hour, hot=self.hot, sun_azimuth=azimuth)
 
-        states = {t["entity"]: (st.state if (st := self.hass.states.get(t["entity"])) else None) for t in self.safety}
-        found = safety_trigger(self.safety, states, self.leave.anyone_home())
+        for trigger in self.safety:
+            st = self.hass.states.get(trigger["entity"])
+            # Fällt ein Melder aus, etwa im Feuer, gilt sein letzter Zustand weiter. Wer den Ausfall selbst als
+            # Auslöser eingetragen hat, bekommt ihn.
+            if st and (st.state not in LOST or st.state in trigger["states"]):
+                self._safety_states[trigger["entity"]] = st.state
+        found = safety_trigger(self.safety, self._safety_states, self.leave.anyone_home())
         safety = found[1] if found else self.external_alarm
         stamp = time.monotonic()
         if found and found[0] != self._safety_trigger and self.mode != MODE_OFF:
@@ -724,9 +777,9 @@ class Conductor:
         armed = (self._value(self.house.get(CONF_ALARM_PANEL)) or "").startswith("armed")
         armed_now, self._armed = armed and not self._armed, armed
         wind_from = self._value(self.house.get(CONF_WIND_DIRECTION))
-        wind_speed = self._kmh(CONF_WIND_SPEED)
+        wind_speed = self._value(self.house.get(CONF_WIND_SPEED))
         self.wind, self._last_strong = wind_step(
-            self._last_strong, self._kmh(CONF_WIND_GUST), float(self.house[CONF_WIND_LIMIT]), stamp
+            self._last_strong, self._value(self.house.get(CONF_WIND_GUST)), float(self.house[CONF_WIND_LIMIT]), stamp
         )
         home = self.leave.anyone_home()
         self._away_since = None if home else (self._away_since or stamp)
@@ -738,13 +791,11 @@ class Conductor:
         current: dict[str, int] = {}
         moving: list[Room] = []
         for room in self.rooms:
-            noon = now.replace(hour=12, minute=0, second=0, microsecond=0).timestamp()
-            end = noon if now.timestamp() < noon else now.timestamp() + 3600
             room.woken_until = wake_until(
-                self._alarm(room), now.timestamp(), room.woken_until, room.wake_lead, end
+                self._alarm(room), now.timestamp(), room.woken_until, room.wake_lead, _wake_end(now)
             )
             room.state = RoomState(
-                window=self._window(room),
+                window=self._window(room, stamp),
                 door=self._door(room),
                 asleep=self._asleep(room) and room.woken_until is None,
                 warm=self._warm(room),
@@ -775,12 +826,8 @@ class Conductor:
                     self._task(self.messages.async_rain(room, room.state.door))
             elif not light_wet:
                 room.rain_warned = False
-            unsure = any(self._value(e) in ("unavailable", "unknown") for e in (room.window_sensor, room.tilt_sensor) if e)
-            room.window_unsure_since = (room.window_unsure_since or stamp) if unsure else None
-            holding = window_holding(room.window_unsure_since, stamp)
-            self._hints(room, window, stamp, outside_t, outside_rh, holding)
-            if not holding:
-                room.heating_pause = heating_paused(window, room.window_since, stamp)
+            self._hints(room, window, stamp, outside_t, outside_rh)
+            room.heating_pause = heating_paused(window, room.window_since, stamp)
             positions = self._current(room)
             if not positions:
                 room.decision = None
@@ -840,7 +887,7 @@ class Conductor:
             # die Messwerte zum Satz je Raum im Panel
             self.rain_now = {"rain": self._number(rain_sensor), "wind": wind_value, "from": self._number(self.house.get(CONF_WIND_DIRECTION))}
             self.rainlog.add(now.timestamp(), self._number(rain_sensor), wind_value, protected)
-            self._save_rainlog()
+            self._save_log(self.rainlog, self._rainlog_store)
         # ein Befehl kam nach 60 s nicht an: einmal nachsenden
         for position, entity_ids in batch(retries, {}).items():
             await self.hass.services.async_call(
@@ -867,6 +914,7 @@ class Conductor:
 
         if self.mode != MODE_OFF:
             self._task(self.messages.async_check(self.rooms, stamp))
+        self._remember()
         # Entitäten nur neu schreiben, wenn sich etwas geändert hat
         snapshot = (
             self.mode,
@@ -921,10 +969,10 @@ class Conductor:
         return state.name if state else str(entity_id)
 
     def _hints(
-        self, room: Room, window: Window, stamp: float, outside_t: float | None, outside_rh: float | None, holding: bool
+        self, room: Room, window: Window, stamp: float, outside_t: float | None, outside_rh: float | None
     ) -> None:
         """Hinweise zu offenen Fenstern sowie Lüftungsrechner und Schimmelwarner, je Raum."""
-        room.window_since = open_since_step(window, room.window_since, stamp, holding)
+        room.window_since = open_since_step(window, room.window_since, stamp)
         if room.window_since is None:
             room.hinted = {h for h in room.hinted if h in ("humid", "mold")}
         inside_t = self._number(room.cooling_sensor)
@@ -933,7 +981,13 @@ class Conductor:
         if hint:
             hints.append(hint)
         inside_rh = self._number(room.humidity_sensor)
-        if inside_t is not None and inside_rh is not None and outside_t is not None:
+        # eine Empfehlung aus alten Werten wäre falsch, und die Zeit eines Ausfalls hat niemand gemessen
+        room.mold = room.humidity_spot = room.advice = room.humidity_after = room.absolute = None
+        if inside_t is None or inside_rh is None or outside_t is None:
+            room.climate_at = None
+        else:
+            elapsed = stamp - (stamp if room.climate_at is None else room.climate_at)
+            room.climate_at = stamp
             room.mold, room.humidity_spot = mold_risk(inside_t, inside_rh, outside_t, room.insulation, self._number(room.wall_sensor))
             if outside_rh is not None:
                 room.advice, room.humidity_after = ventilation(inside_t, inside_rh, outside_t, outside_rh)
@@ -941,21 +995,20 @@ class Conductor:
                 if room.advice == "close" and window is not Window.CLOSED:
                     hints.append("humid_open")
             # drinnen lange feucht und draußen trockener
-            room.humid_since = (room.humid_since or stamp) if inside_rh > HUMID_ABOVE else None
-            if room.humid_since is None:
+            room.humid_for = room.humid_for + elapsed if inside_rh > HUMID_ABOVE else 0
+            if inside_rh <= HUMID_ABOVE:
                 room.hinted.discard("humid")
-            elif stamp - room.humid_since >= HUMID_AFTER and room.advice == "ventilate":
+            elif room.humid_for >= HUMID_AFTER and room.advice == "ventilate":
                 hints.append("humid")
             # Schimmel braucht viele Stunden: hohes Risiko je Tag aufsummieren
             today = dt_util.now().date()
             if room.mold_day != today:
                 room.mold_day, room.mold_high = today, 0
                 room.hinted.discard("mold")
-            if room.mold == "high" and room.climate_at is not None:
-                room.mold_high += stamp - room.climate_at
+            if room.mold == "high":
+                room.mold_high += elapsed
             if room.mold_high >= MOLD_AFTER:
                 hints.append("mold")
-            room.climate_at = stamp
         for hint in hints:
             if hint not in room.hinted and self.mode != MODE_OFF:
                 room.hinted.add(hint)

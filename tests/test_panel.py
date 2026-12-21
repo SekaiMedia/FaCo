@@ -153,6 +153,19 @@ class Einstellungsseite(unittest.TestCase):
         self.assertNotIn("frost_now", status)
         self.assertNotIn("wind_now", status)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js fehlt")
+    def test_aussentemperatur_in_der_einheit_der_grenze(self):
+        body = re.search(r"\n  _status\(info, sources\) \{(.*?)\n  \}\n", PANEL, re.S).group(1)
+        info = {"house": {"weather": "weather.x", "hot_temperature": 23}, "persons": [], "rooms": []}
+        for value, unit, want in ((86, "°F", "30 °C"), (30.5, "°C", "30.5 °C"), (12, None, "12 °C")):
+            with self.subTest(unit=unit):
+                states = {"weather.x": {"attributes": {"temperature": value, "temperature_unit": unit}}}
+                fake = f"{{_hass: {{states: {json.dumps(states)}}}, _goAttr: () => '', _t: (k, v) => k + ' ' + (v ? v.t : '')}}"
+                out = subprocess.run(["node", "-e", "const esc = String, worstMold = () => null, sourceState = () => 'ok';"
+                                      f"console.log((function(info, sources) {{{body}}}).call({fake}, {json.dumps(info)}, []));"],
+                                     capture_output=True, encoding="utf-8", check=True).stdout
+                self.assertIn(f"chip_outside {want}<", out)
+
     def test_fensterregel_nennt_offen(self):
         # hinter dem Zustand „Geschlossen“ las sich „zählt als gekippt“ wie eine Aussage über das geschlossene Fenster
         self.assertTrue(STRINGS["de"]["counts_as"].startswith("offen "))
@@ -608,7 +621,6 @@ class Einstellungsseite(unittest.TestCase):
         used |= {f"group_{g}" for g in _js_list("GROUPS")}
         used |= {f"alias_{g}" for g in _js_list("GROUPS")}
         used |= {f"msg_{e}{x}" for e in _js_list("EVENTS") for x in ("", "_long")}
-        used |= {f"rain_{x}" for x in _const("RAIN_LEVEL_OPTIONS")}
         # Gründe aus engine.rain_in_why und dem Takt im conductor.py
         engine = (BASE / "engine.py").read_text(encoding="utf-8")
         codes = set(re.findall(r"„(\w+)“", re.search(r"Gründe:(.*?)\"\"\"", engine, re.S).group(1)))

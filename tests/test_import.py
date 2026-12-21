@@ -117,7 +117,7 @@ class ImportOhneHomeAssistant(unittest.TestCase):
         def call(service, **data):
             rooms = [types.SimpleNamespace(subentry_id=i, woken_until=None) for i in ("ra", "rb")]
             log = []
-            fake = types.SimpleNamespace(hass=None, rooms=rooms, external_alarm=50, _schedule=lambda: log.append("takt"),
+            fake = types.SimpleNamespace(hass=None, rooms=rooms, external_alarm=50, _safety_states={}, _schedule=lambda: log.append("takt"),
                                          set_manual=lambda room, on: log.append((room.subentry_id, on)))
             with (mock.patch.object(conductor, "ServiceValidationError", Fehler),
                   mock.patch.object(conductor.er, "async_get", lambda hass: types.SimpleNamespace(async_get=lookup))):
@@ -153,14 +153,16 @@ class ImportOhneHomeAssistant(unittest.TestCase):
         conductor = importlib.import_module("custom_components.facade_conductor.conductor")
         good = {"weather.x": {"forecast": [{"temperature": 30}]}}
         call = mock.AsyncMock(side_effect=[OSError, OSError, good, good, OSError])
-        fake = types.SimpleNamespace(house={"weather": "weather.x", "hot_temperature": 23}, _hot=False, _forecast_failed=False,
-                                     hass=types.SimpleNamespace(services=types.SimpleNamespace(async_call=call)))
-        hot = []
+        fake = types.SimpleNamespace(house={"weather": "weather.x", "hot_temperature": 23}, _high=None, _forecast_failed=False,
+                                     hass=types.SimpleNamespace(services=types.SimpleNamespace(async_call=call),
+                                                                states=types.SimpleNamespace(get=lambda _: None)))
+        high = []
         with mock.patch.object(conductor, "_LOGGER") as log:
             for _ in range(5):
                 asyncio.run(conductor.Conductor._refresh_forecast(fake))
-                hot.append(fake._hot)
-        self.assertEqual(hot, [False, False, True, True, False])
+                high.append(fake._high and fake._high[1:])
+        # ein späterer Ausfall wirft die Vorhersage von heute nicht weg
+        self.assertEqual(high, [None, None, *[("weather.x", 30.0)] * 3])
         self.assertEqual((log.warning.call_count, log.info.call_count), (2, 1))  # zwei Ausfälle, eine Rückkehr
 
     def test_dunkler_tag_je_raum(self):
@@ -177,12 +179,13 @@ class ImportOhneHomeAssistant(unittest.TestCase):
 
     def test_entfernen_raeumt_tageslicht_und_merkzustand(self):
         integration = importlib.import_module("custom_components.facade_conductor")
-        day, rain = mock.AsyncMock(), mock.AsyncMock()
-        stores = {("e1", "daylight"): day, ("e1", "rain"): rain}
+        day, rain, state = mock.AsyncMock(), mock.AsyncMock(), mock.AsyncMock()
+        stores = {("e1", "daylight"): day, ("e1", "rain"): rain, ("e1", "state"): state}
         hass = types.SimpleNamespace(data={"facade_conductor": {"kept": {"house": {}}, "daylog_stores": stores}})
         asyncio.run(integration.async_remove_entry(hass, types.SimpleNamespace(entry_id="e1")))
         day.async_remove.assert_awaited_once()
         rain.async_remove.assert_awaited_once()
+        state.async_remove.assert_awaited_once()
         self.assertEqual(hass.data["facade_conductor"], {"daylog_stores": {}})
 
 

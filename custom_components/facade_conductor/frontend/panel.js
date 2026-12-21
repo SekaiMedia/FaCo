@@ -1130,8 +1130,10 @@ class FacadeConductorPanel extends HTMLElement {
     if (info.phase) chip("", info.phase === "night" ? "mdi:weather-night" : "mdi:weather-sunny", this._t(`phase_${info.phase}`));
     const weather = this._hass.states[h.weather];
     if (weather?.attributes.temperature != null) {
-      const unit = weather.attributes.temperature_unit || "°C";
-      chip("", "mdi:thermometer", this._t("chip_outside", { t: `${weather.attributes.temperature} ${unit}`, limit: h.hot_temperature }), { section: "heat" });
+      // die Grenze daneben steht in °C
+      const { temperature: raw, temperature_unit: unit } = weather.attributes;
+      const t = unit === "°F" ? Math.round(((raw - 32) / 1.8) * 10) / 10 : raw;
+      chip("", "mdi:thermometer", this._t("chip_outside", { t: `${t} °C`, limit: h.hot_temperature }), { section: "heat" });
     }
     if (info.vacation) chip("warn", "mdi:bag-suitcase", this._t("chip_vacation"), { section: "vacation" });
     if (info.persons.length) {
@@ -2207,7 +2209,6 @@ const STYLE = `
   .room { font: inherit; display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 8px; background: none; color: inherit; cursor: pointer; text-align: left; }
   .room[aria-current="true"] { background: rgba(var(--rgb-primary-color, 3, 169, 244), .2); }
   .add { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--divider-color); padding-top: 12px; margin-top: 8px; }
-  .detail { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
   .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--secondary-text-color); }
   select, input[type=number], input.time, input.combo-input, input.filter { font: inherit; font-size: 15px; min-height: 40px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--divider-color); background: var(--secondary-background-color, transparent); color: var(--primary-text-color); }
   .checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 4px 16px; max-height: 260px; overflow: auto; }

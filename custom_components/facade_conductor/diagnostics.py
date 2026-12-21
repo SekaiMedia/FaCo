@@ -21,7 +21,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: FacadeC
     house = {
         "mode": conductor.mode,
         "phase": conductor.shown_phase.value if conductor.shown_phase else None,
-        "hot": conductor._hot,
+        "hot": conductor.hot,
         "frost": conductor.frost,
         "wind": conductor.wind,
         "vacation": conductor.vacation,

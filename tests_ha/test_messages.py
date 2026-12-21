@@ -42,16 +42,9 @@ async def test_nicht_erreichbar(hass, house):
     assert messages == []
     await house.tick(60)
     assert texts(messages) == ["Küche: Rollo has been unreachable for 15 minutes."]
-    assert actions(messages[0]) == ["FACO_RETRY_cover.a", "FACO_MUTE_faco_cover.a"]
+    assert actions(messages[0]) == ["FACO_MUTE_faco_cover.a"]
     assert ir.async_get(hass).async_get_issue(DOMAIN, "unreachable_cover.a")
     assert house.conductor.messages.unreachable == ["cover.a"]
-
-    # „Erneut versuchen“ schickt das letzte Ziel noch einmal
-    house.sent()
-    await press(house, "FACO_RETRY_cover.a")
-    assert house.sent() == [(100, ["cover.a"])]
-    await press(house, "FACO_RETRY_cover.unbekannt")
-    assert house.sent() == []
 
     house.cover()
     await house.tick(60)
@@ -191,8 +184,8 @@ async def test_regen_auf_offene_tuer(house):
     ("means", "outside", "inside", "after", "text"),
     [
         ("tilted", 3, 20, 905, "tilted for 15 minutes"),
-        ("open", 3, 20, 605, "3 degrees outside"),
-        ("open", 33, 24, 5, "33 degrees outside, 24 degrees inside"),
+        ("open", 3, 20, 605, "3 °C outside"),
+        ("open", 33, 24, 5, "33 °C outside, 24 °C inside"),
         ("tilted", 15, 20, 3000, None),
     ],
 )
@@ -246,11 +239,42 @@ async def test_hinweis_feucht_und_schimmel(house):
     assert house.room("bad").mold_high == 0
 
 
+async def test_sensorausfall_ist_keine_schimmelzeit(house):
+    messages = house.phone("person.anna", "AnnaHandy")
+    await climate(house, 20, 75, 0, 60)
+    await house.tick(60)
+    house.set("sensor.feuchte", "unavailable")
+    await house.tick(60)
+    # keine Empfehlung aus alten Werten
+    assert house.state("sensor", "mold", "bad").state == "unavailable"
+    assert house.state("sensor", "ventilation", "bad").state == "unavailable"
+    await house.tick(7 * 3600)
+    house.set("sensor.feuchte", 75)
+    await house.tick(60)
+    assert messages == []
+    assert house.state("sensor", "mold", "bad").state == "high"
+    assert house.room("bad").mold_high < 200
+    await house.tick(7205)  # gemessene Zeit zählt weiter
+    assert ["humidity for 2 hours" in t for t in texts(messages)] == [True]
+
+
 async def test_hinweis_schwuel(house):
     messages = house.phone("person.anna", "AnnaHandy")
     house.set(WINDOW, "on")
     await climate(house, 22, 60, 24, 90, window_sensor=WINDOW)
     assert texts(messages) == ["Bad: window open, but it is humid outside. Close the window."]
+
+
+async def test_sicherheit_meldet_nach_speichern_nicht_erneut(hass, house):
+    messages = house.phone("person.anna", "AnnaHandy")
+    house.set("binary_sensor.rauch", "on")
+    smoke = {"entity": "binary_sensor.rauch", "states": ["on"], "home": 100, "away": None}
+    await house.start(room("Küche"), options={"safety": [smoke], "notify_safety": True})
+    assert len(messages) == 1
+    hass.config_entries.async_update_entry(house.entry, options={**house.entry.options, "rest_minutes": 5})
+    await house.settle()
+    await house.tick(60)
+    assert len(messages) == 1
 
 
 async def test_alarm_scharf_mit_offenem_fenster(house):
@@ -337,6 +361,28 @@ async def test_verlassen_wenn_noch_jemand_da_ist(house, leaving):
     house.leave()
     await house.tick(300)
     assert anna == []
+
+
+async def test_verlassen_uebersteht_speichern(hass, house, leaving):
+    """Speichern lädt neu; die laufende Warnung darf dabei nicht verloren gehen."""
+    anna, _ = leaving
+    house.leave()
+    await house.tick(60)
+    hass.config_entries.async_update_entry(house.entry, options={**house.entry.options, "rest_minutes": 5})
+    await house.settle()
+    await house.tick(100)
+    assert texts(anna) == ["Still open: Haustür, Fenster."]
+
+
+async def test_verlassen_nicht_bei_verlorenem_ort(house, leaving):
+    anna, _ = leaving
+    attributes = house.hass.states.get("person.anna").attributes
+    house.set("person.anna", "unknown", **attributes)
+    await house.tick(300)
+    assert anna == []  # das Handy meldet nichts, weg ist deshalb niemand
+    house.leave()
+    await house.tick(131)
+    assert len(anna) == 1  # aber jetzt
 
 
 async def test_verlassen_abgeschaltet(hass, house):
