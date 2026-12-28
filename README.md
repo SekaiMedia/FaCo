@@ -75,23 +75,16 @@ Eingriff im Betrieb lief, auch mit der neuen Home-Assistant-Version des Monats.
 
 ## Installation
 
-Ab Home Assistant 2026.11 über den Marketplace:
-
-1. Einstellungen, Marketplace, oben rechts den Knopf zum Hinzufügen per Link wählen.
-2. Als GitHub-Link `SekaiMedia/FaCo` eintragen und hinzufügen. Ist GitHub noch nicht verbunden,
-   fragt der Marketplace danach. Die Verbindung liest nur Öffentliches.
-3. Facade Conductor öffnen und installieren. Danach öffnet sich die Einrichtung, sonst unter
+1. Einstellungen, Marketplace öffnen und nach „Facade Conductor“ suchen.
+2. Facade Conductor öffnen und installieren. Danach öffnet sich die Einrichtung, sonst unter
    Einstellungen, Geräte und Dienste, Integration hinzufügen: Facade Conductor.
-4. Das Haus einrichten. Gefragt wird nur ein Feld, „Wetter für den Hitzeschutz (optional)“: eine
+3. Das Haus einrichten. Gefragt wird nur ein Feld, „Wetter für den Hitzeschutz (optional)“: eine
    Wetter-Entität mit Tagesvorhersage. Es darf leer bleiben, dann gibt es vorerst keinen Hitzeschutz.
    Danach erscheint „Facade Conductor“ in der Seitenleiste: Dort zeigt die
    Übersicht jeden Raum mit Position und Grund, unter „Räume“ werden Räume angelegt und eingestellt.
 
-Neue Versionen findet der Marketplace bei solchen Repositories alle 48 Stunden.
-
-Bis Home Assistant 2026.10 mit HACS: oben rechts die drei Punkte, „Benutzerdefinierte Repositories“,
-den Link `https://github.com/SekaiMedia/FaCo` einfügen, als Typ „Integration“ wählen, Facade
-Conductor herunterladen, Home Assistant neu starten und die Integration hinzufügen.
+Bis Home Assistant 2026.10 heißt der Marketplace HACS: dort ebenso nach „Facade Conductor“ suchen,
+herunterladen, Home Assistant neu starten und die Integration hinzufügen.
 
 Wer Betas vorab testen möchte: ab Home Assistant 2026.12 im Marketplace Facade Conductor öffnen und
 „Vorabversionen einschließen“ bestätigen. Wer sie später wieder ausschließt, behält die installierte
@@ -227,18 +220,12 @@ gets ventilation advice, a mould risk and its next move, and automations call th
 
 **Installation:**
 
-From Home Assistant 2026.11 through the Marketplace:
-
-1. Go to Settings, Marketplace and select "Add from link" in the top right corner.
-2. Enter `SekaiMedia/FaCo` as "GitHub link" and select "Add". If GitHub is not connected yet, the
-   Marketplace asks you to connect it. The connection only reads public information.
-3. Open Facade Conductor and install it. The setup opens afterwards; otherwise add the integration
+1. Go to Settings, Marketplace and search for "Facade Conductor".
+2. Open Facade Conductor and install it. The setup opens afterwards; otherwise add the integration
    under Settings, Devices & services.
 
-The Marketplace checks repositories added this way for new versions every 48 hours. Up to Home
-Assistant 2026.10 with HACS: tap the three dots in the top right corner, choose "Custom
-repositories", paste `https://github.com/SekaiMedia/FaCo`, choose "Integration" as type, download
-Facade Conductor, restart Home Assistant and add the integration.
+Up to Home Assistant 2026.10 the Marketplace is called HACS: search for "Facade Conductor" there as
+well, download it, restart Home Assistant and add the integration.
 
 The setup asks for one field only, "Weather for heat protection (optional)": a weather entity with a
 daily forecast. It may stay empty, then there is no heat protection for now. Rooms are added and
