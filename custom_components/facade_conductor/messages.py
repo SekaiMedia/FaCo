@@ -38,6 +38,7 @@ TEXTS = {
         "resume": "Automatik fortsetzen",
         "mute": "Heute nicht mehr melden",
         "safety": "Sicherheit: {trigger}. Die Rollläden fahren auf {position} Prozent.",
+        "safety_dry": "Sicherheit: {trigger}. Probelauf, die Rollläden fahren nicht.",
         "rain_door": "{room}: Regen auf die offene Tür.",
         "rain_window": "{room}: Regen auf das offene Fenster.",
         "tilted_cold": "{room}: Das Fenster ist seit 15 Minuten gekippt. Dauerkippen kostet Heizung, lieber kurz ganz öffnen.",
@@ -54,6 +55,7 @@ TEXTS = {
         "resume": "Resume automatic",
         "mute": "Not again today",
         "safety": "Safety: {trigger}. The shutters move to {position} percent.",
+        "safety_dry": "Safety: {trigger}. Dry run, the shutters do not move.",
         "rain_door": "{room}: rain on the open door.",
         "rain_window": "{room}: rain on the open window.",
         "tilted_cold": "{room}: the window has been tilted for 15 minutes. Constant tilting costs heating, better open it fully for a short time.",
@@ -206,10 +208,10 @@ class Messages:
             [{"action": f"{ACTION_RESUME}{room.subentry_id}", "title": self._text("resume")}],
         )
 
-    async def async_safety(self, trigger: str, position: int) -> None:
-        """Ein Sicherheits-Auslöser fährt die Rollläden; die Durchsage kommt auch nachts."""
+    async def async_safety(self, trigger: str, position: int, moves: bool) -> None:
+        """Ein Sicherheits-Auslöser fährt die Rollläden, außer im Probelauf; die Durchsage kommt auch nachts."""
         state = self.hass.states.get(trigger)
-        text = self._text("safety", trigger=state.name if state else trigger, position=position)
+        text = self._text("safety" if moves else "safety_dry", trigger=state.name if state else trigger, position=position)
         await self.async_event("safety", text, f"faco_safety_{trigger}", urgent=True)
 
     async def async_rain(self, room: Room, door: bool) -> None:

@@ -277,6 +277,26 @@ async def test_sicherheit_meldet_nach_speichern_nicht_erneut(hass, house):
     assert len(messages) == 1
 
 
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("auto", ["Safety: Rauch. The shutters move to 0 percent."]),
+        ("dry_run", ["Safety: Rauch. Dry run, the shutters do not move."]),
+        ("off", []),
+    ],
+)
+async def test_sicherheit_meldet_nur_fahrten_die_es_gibt(house, mode, expected):
+    messages = house.phone("person.anna", "AnnaHandy")
+    house.cover()
+    smoke = {"entity": "binary_sensor.rauch", "states": ["on"], "home": 0, "away": 0}
+    await house.start(room("Küche"), mode=mode, options={"safety": [smoke], "notify_safety": True})
+    house.sent()
+    house.set("binary_sensor.rauch", "on", friendly_name="Rauch")
+    await house.tick()
+    assert texts(messages) == expected
+    assert bool(house.sent()) == (mode == "auto")
+
+
 async def test_alarm_scharf_mit_offenem_fenster(house):
     messages = house.phone("person.anna", "AnnaHandy")
     house.set("alarm_control_panel.a", "disarmed")

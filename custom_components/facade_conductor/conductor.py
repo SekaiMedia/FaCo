@@ -764,7 +764,7 @@ class Conductor:
         safety = found[1] if found else self.external_alarm
         stamp = time.monotonic()
         if found and found[0] != self._safety_trigger and self.mode != MODE_OFF:
-            self._task(self.messages.async_safety(*found))
+            self._task(self.messages.async_safety(*found, moves=self.mode == MODE_AUTO))
         self._safety_trigger = found[0] if found else None
         if raining(self._value(self.house.get(CONF_RAIN_SENSOR))):
             self._last_rain = stamp
