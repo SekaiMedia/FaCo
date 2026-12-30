@@ -8,7 +8,7 @@
 |---|---|---|
 | Shutter with a position | yes | Any cover entity that can move to a position, from any manufacturer |
 | Venetian blind | yes | With adjustable slats it also tilts against the sun, and it goes up in a storm |
-| Curtain | yes | If its device class is "curtain": closed in the evening, without a ventilation gap |
+| Curtain | yes | If its device class is "curtain": open during the day, closed in the evening, without a ventilation gap or heat protection |
 | Shutter with only open and close | no | Facade Conductor always moves to a position |
 | Cover group of Home Assistant | better not | Add the single shutters, matching targets still move at the same time |
 | Window contact | yes | A contact with open and closed, a handle that knows tilted, or an additional tilt sensor |
@@ -29,8 +29,8 @@ Per room:
 | **Window** | Closed, tilted or open, as it counts for the decision | with a window contact |
 | **Pause heating** | On when the window has been open for 2 minutes | with a window contact |
 | **Sleep** | Whether the room currently counts as asleep | with a sleep sensor |
-| **Ventilation advice** | Ventilate, cool, keep closed or no difference | with temperature and humidity |
-| **Mould risk** | At the coldest spot of the wall | with temperature and humidity |
+| **Ventilation advice** | Ventilate, cool, keep closed or no difference | with temperature and humidity in the room. It only has a value with outdoor temperature and humidity |
+| **Mould risk** | At the coldest spot of the wall | with temperature and humidity in the room. It only has a value with the outdoor temperature |
 
 For the house:
 
@@ -41,12 +41,15 @@ For the house:
 | **All shutters** | All rooms together, also for voice |
 | **Shutters** with the name of the floor | All rooms of the floor, if Home Assistant knows the floor |
 
-Moving one of these groups puts its rooms into manual mode.
+In automatic, moving one of these groups puts its rooms into manual mode. In dry run and when "Off" the groups
+move as well, without manual mode.
 
 ## How often it decides
 
 - Windows, doors, sleep, safety, situations, alarm clock and sun position take effect after 2 seconds.
-- Temperature and brightness are read once a minute. Brightness counts as a 10 minute average.
+- Temperature, brightness, wind and sleep by power measurement are read once a minute.
+- Brightness counts as a 10 minute average, and a change must last 5 minutes, or 10 when the light varies a
+  lot. Short clouds therefore move nothing.
 - The weather forecast is fetched every 30 minutes, after an error every minute. Until then the last
   one from today counts.
 - If a shutter does not arrive, the command is sent once more after a minute. If it does not respond
@@ -61,10 +64,17 @@ Moving one of these groups puts its rooms into manual mode.
 - **Persons:** unknown counts as at home. A person without a device does not count. Without such persons
   the house counts as occupied.
 - **Outdoor temperature:** active frost protection stays until 12 hours after the last rain.
-- **Temperature and humidity in the room:** ventilation advice and mould risk are unavailable meanwhile.
+- **Temperature and humidity in the room or the outdoor temperature:** ventilation advice and mould risk are
+  unavailable meanwhile.
 
-None of this leaves the house, except what your weather integration and the map for the window
-direction request.
+## What leaves the house
+
+Everything is calculated in your Home Assistant. Only what other services need goes out:
+
+- Push messages usually use the push service of the Home Assistant app. They contain room and device names, and the
+  name of the person when leaving.
+- Announcements go to the service of the chosen speaker.
+- Your weather integration fetches the forecast, and the map for the window direction loads map images.
 
 ## Examples
 
@@ -105,10 +115,13 @@ An example for heating with an open window is in the [README](../README.md#heizu
 - **Moves by hand** are only noticed if the shutter reports another position afterwards. In the first
   2 minutes after a move of Facade Conductor, a movement counts as part of that move.
 - **Frost protection** only remembers rain since the last start of Home Assistant.
-- **Heat protection** needs a weather entity with a daily forecast and the window direction. It does
-  not know roofs, trees or houses that cast a shadow.
+- **Heat protection** needs a weather entity with a daily forecast and the window direction. It works with the
+  position of the sun, not with actual sunshine: it does not know clouds, roofs, trees or neighbouring houses.
 - **One area, one room:** there is one room per area of Home Assistant, and each shutter should only
   be in one room.
+- **Compass:** measuring the window direction with the phone needs a secure connection (https). Otherwise use
+  the map.
+- **The page in the sidebar** is only visible to administrators.
 - **Push messages** only reach phones with the Home Assistant app that are assigned to a person.
 - **Once per Home Assistant:** a second house cannot be added.
 
@@ -119,9 +132,9 @@ An example for heating with an open window is in the [README](../README.md#heizu
 | **Nothing moves** | Is the operating mode "Automatic"? A new setup starts in "Dry run". |
 | **One room does not move** | The entity "Reason" tells you: end manual mode with its switch, frost protection waits until it thaws. Otherwise the minimum time of 20 minutes between two moves may still be running. |
 | **A room keeps going into manual mode** | Usually an old automation or the manufacturer moves the same shutter. Turn it off. |
-| **Entities are unavailable** | The operating mode is "Off", or no shutter of the room can be reached. "Manual" only exists in automatic. |
-| **No heat protection** | Weather chosen? Today's high above the threshold? Window direction set? Is the sun shining into this window right now? Does the log say "Wetterprognose" and "nicht lesbar" (forecast not readable)? |
-| **Rain protection without rain, or the other way round** | The page of the room has a sentence with the readings, the graph under Settings, Weather shows the last 24 hours. |
+| **Entities are unavailable** | The operating mode is "Off", or no shutter of the room can be reached. "Manual" only exists in automatic. For ventilation advice and mould risk a reading is missing, often the outdoor one. |
+| **No heat protection** | Weather chosen? Today's high above the threshold? Window direction set? Is the sun on this side right now? Does the log say "Wetterprognose" and "nicht lesbar" (forecast not readable)? |
+| **Rain protection without rain, or the other way round** | Protection stays for a while after the last rain, dry means 15 minutes without rain. The page of the room has a sentence with the readings, the graph under Settings, Weather shows the last 24 hours. |
 | **No push message** | Turn on the event under Settings, Messages. The person needs a phone with the app, under "When leaving" you can send a test message. |
 | **Shutter in Repairs** | It has not responded for 15 minutes: check its power, radio and its own integration. |
 

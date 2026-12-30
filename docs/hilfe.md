@@ -8,7 +8,7 @@
 |---|---|---|
 | Rollladen mit Positionsangabe | ja | Jede Cover-Entität, die sich auf eine Position fahren lässt, gleich von welchem Hersteller |
 | Jalousie, Raffstore | ja | Mit einstellbaren Lamellen auch schräg bei Hitze, bei Sturm fahren sie hoch |
-| Vorhang | ja | Wenn die Geräteklasse „Vorhang“ ist: abends zu, ohne Lüftungsspalt |
+| Vorhang | ja | Wenn die Geräteklasse „Vorhang“ ist: tagsüber offen, abends zu, ohne Lüftungsspalt und ohne Hitzeschutz |
 | Rollladen nur mit Auf und Zu | nein | Facade Conductor fährt immer auf eine Position |
 | Cover-Gruppe von Home Assistant | besser nicht | Trage die einzelnen Rollläden ein, gleiche Ziele fahren trotzdem gleichzeitig |
 | Fensterkontakt | ja | Ein Kontakt mit offen und zu, ein Griff mit gekippt oder ein zusätzlicher Kippsensor |
@@ -29,8 +29,8 @@ Je Raum:
 | **Fenster** | Zu, gekippt oder offen, wie es in die Entscheidung eingeht | mit Fensterkontakt |
 | **Heizung pausieren** | An, wenn das Fenster seit 2 Minuten offen ist | mit Fensterkontakt |
 | **Schlafen** | Ob der Raum gerade als schlafend gilt | mit Schlafsensor |
-| **Lüftungsempfehlung** | Lüften, kühlen, zu lassen oder egal | mit Temperatur und Feuchte |
-| **Schimmelrisiko** | An der kältesten Stelle der Wand | mit Temperatur und Feuchte |
+| **Lüftungsempfehlung** | Lüften, kühlen, zu lassen oder egal | mit Temperatur und Feuchte im Raum. Einen Wert gibt es erst mit Temperatur und Feuchte draußen |
+| **Schimmelrisiko** | An der kältesten Stelle der Wand | mit Temperatur und Feuchte im Raum. Einen Wert gibt es erst mit Temperatur draußen |
 
 Fürs Haus:
 
@@ -41,13 +41,15 @@ Fürs Haus:
 | **Alle Rollläden** | Alle Räume zusammen, auch für Sprache |
 | **Rollläden** mit Namen der Etage | Alle Räume der Etage, wenn Home Assistant die Etage kennt |
 
-Wer über eine dieser Gruppen fährt, setzt die Räume in Handbetrieb.
+Wer in der Automatik über eine dieser Gruppen fährt, setzt die Räume in Handbetrieb. Im Probelauf und bei
+„Aus“ fahren die Gruppen auch, dann ohne Handbetrieb.
 
 ## Wie oft gerechnet wird
 
 - Fenster, Türen, Schlafen, Sicherheit, Situationen, Wecker und Sonnenstand wirken nach 2 Sekunden.
-- Temperatur und Helligkeit werden einmal in der Minute gelesen. Die Helligkeit zählt als Mittel
-  über 10 Minuten.
+- Temperatur, Helligkeit, Wind und Schlafen über Leistungsmessung werden einmal in der Minute gelesen.
+- Die Helligkeit zählt als Mittel über 10 Minuten, und ein Wechsel muss 5 Minuten gelten, bei stark
+  schwankendem Licht 10. Kurze Wolken lösen deshalb keine Fahrt aus.
 - Die Wettervorhersage wird alle 30 Minuten geholt, nach einem Fehler jede Minute. Bis dahin gilt die
   letzte von heute.
 - Kommt ein Rollladen nicht an, geht der Befehl nach einer Minute noch einmal hinaus. Meldet er sich
@@ -62,10 +64,18 @@ Wer über eine dieser Gruppen fährt, setzt die Räume in Handbetrieb.
 - **Personen:** Unbekannt zählt als zu Hause. Wer kein Gerät zugeordnet hat, zählt nicht mit. Ohne solche
   Personen gilt das Haus als bewohnt.
 - **Außentemperatur:** Ein aktiver Frostschutz bleibt bis 12 Stunden nach dem letzten Regen.
-- **Temperatur und Feuchte im Raum:** Lüftungsempfehlung und Schimmelrisiko sind so lange nicht verfügbar.
+- **Temperatur und Feuchte im Raum oder Temperatur draußen:** Lüftungsempfehlung und Schimmelrisiko sind so
+  lange nicht verfügbar.
 
-Nichts davon verlässt das Haus, außer dem, was deine Wetter-Integration und die Karte zum Festlegen
-der Fensterrichtung abrufen.
+## Was das Haus verlässt
+
+Gerechnet wird nur in deinem Home Assistant. Nach außen geht, was andere Dienste dafür brauchen:
+
+- Push-Meldungen laufen meist über den Push-Dienst der Home-Assistant-App. Darin stehen Raum- und Gerätenamen,
+  beim Verlassen auch der Name der Person.
+- Durchsagen gehen an den Dienst des gewählten Lautsprechers.
+- Deine Wetter-Integration ruft die Vorhersage ab, die Karte zum Festlegen der Fensterrichtung lädt
+  Kartenbilder.
 
 ## Beispiele
 
@@ -106,10 +116,13 @@ Für die Heizung bei offenem Fenster steht ein Beispiel in der [README](../READM
 - **Von Hand gefahren** erkennt Facade Conductor nur, wenn der Rollladen danach eine andere Position
   meldet. In den ersten 2 Minuten nach einer eigenen Fahrt zählt eine Bewegung als Teil dieser Fahrt.
 - **Frostschutz** merkt sich Regen nur seit dem letzten Start von Home Assistant.
-- **Hitzeschutz** braucht eine Wetter-Entität mit Tagesvorhersage und die Fensterrichtung. Dächer,
-  Bäume und Nachbarhäuser, die Schatten werfen, kennt er nicht.
+- **Hitzeschutz** braucht eine Wetter-Entität mit Tagesvorhersage und die Fensterrichtung. Er rechnet mit
+  dem Sonnenstand, nicht mit der Sonne am Fenster: Wolken, Dächer, Bäume und Nachbarhäuser kennt er nicht.
 - **Ein Bereich, ein Raum:** Je Bereich von Home Assistant gibt es einen Raum, und jeder Rollladen
   sollte nur in einem Raum stehen.
+- **Kompass:** Die Fensterrichtung lässt sich nur über eine sichere Verbindung (https) mit dem Handy messen.
+  Sonst hilft die Karte.
+- **Die Seite in der Seitenleiste** sehen nur Administratoren.
 - **Push** kommt nur auf Handys mit der Home-Assistant-App, die einer Person zugeordnet sind.
 - **Einmal je Home Assistant:** Ein zweites Haus lässt sich nicht anlegen.
 
@@ -120,9 +133,9 @@ Für die Heizung bei offenem Fenster steht ein Beispiel in der [README](../READM
 | **Es fährt nichts** | Steht die Betriebsart auf „Automatik“? Neu eingerichtet ist es „Probelauf“. |
 | **Ein Raum fährt nicht** | Die Entität „Grund“ sagt es: „Handbetrieb“ beendest du mit dem Schalter, „Frostschutz“ wartet, bis es taut. Sonst kann der Mindestabstand von 20 Minuten noch laufen. |
 | **Ein Raum geht ständig in Handbetrieb** | Meist fährt eine alte Automation oder der Hersteller denselben Rollladen. Schalte sie aus. |
-| **Entitäten sind nicht verfügbar** | Die Betriebsart ist „Aus“, oder kein Rollladen des Raums ist erreichbar. „Handbetrieb“ gibt es nur in der Automatik. |
-| **Kein Hitzeschutz** | Wetter gewählt? Höchstwert über der Schwelle? Fensterrichtung gesetzt? Scheint die Sonne gerade in dieses Fenster? Steht im Protokoll, dass die Wetterprognose nicht lesbar ist? |
-| **Regenschutz, obwohl es nicht regnet, oder umgekehrt** | Auf der Seite des Raums steht ein Satz mit den Messwerten, der Graph unter Einstellungen, Wetter zeigt die letzten 24 Stunden. |
+| **Entitäten sind nicht verfügbar** | Die Betriebsart ist „Aus“, oder kein Rollladen des Raums ist erreichbar. „Handbetrieb“ gibt es nur in der Automatik. Bei Lüftungsempfehlung und Schimmelrisiko fehlt ein Messwert, oft der von draußen. |
+| **Kein Hitzeschutz** | Wetter gewählt? Höchstwert über der Schwelle? Fensterrichtung gesetzt? Steht die Sonne gerade auf dieser Seite? Steht im Protokoll, dass die Wetterprognose nicht lesbar ist? |
+| **Regenschutz, obwohl es nicht regnet, oder umgekehrt** | Der Schutz bleibt nach dem letzten Regen noch eine Weile, trocken heißt 15 Minuten ohne Regen. Auf der Seite des Raums steht ein Satz mit den Messwerten, der Graph unter Einstellungen, Wetter zeigt die letzten 24 Stunden. |
 | **Keine Push-Meldung** | Unter Einstellungen, Meldungen den Anlass einschalten. Die Person braucht ein Handy mit der App, unter „Beim Verlassen“ lässt sich eine Testmeldung schicken. |
 | **Rollladen bei den Reparaturen** | Er meldet sich seit 15 Minuten nicht: Strom, Funk und seine eigene Integration prüfen. |
 

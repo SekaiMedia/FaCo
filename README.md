@@ -11,16 +11,26 @@ Raum nacheinander raus, Automationen überschreiben sich gegenseitig, und nieman
 ein Rollladen gerade so steht. Facade Conductor ersetzt diese Automationen durch eine feste
 Rangfolge je Raum:
 
-1. Sicherheit (Alarm, Rauch, Stromausfall, Schutz vor Wind und Frost, Aussperrschutz an offenen Türen)
+1. Sicherheit: Alarm, Rauch oder Stromausfall, danach Frost, Sturm und Aussperrschutz an offenen Türen
 2. Handbetrieb
-3. Fenster gekippt oder offen
-4. Situationen managen, etwa Fernseher an, Kinomodus und mehr
+3. Fenster gekippt oder offen, auch bei Regen
+4. Eigene Situationen, zum Beispiel Fernseher an oder Kinomodus
 5. Schlafen
 6. Hitzeschutz
 7. Tagesablauf
 
-Die oberste Stufe, die gerade zutrifft, gewinnt. Alle Räume werden im selben Takt entschieden,
-gleiche Ziele fahren gleichzeitig, und jeder Raum zeigt als Entität, warum er so steht.
+Was weiter oben steht, hat Vorrang. Nur Situationen geben nach: Nachts schließt der Raum trotzdem,
+und Schlafen oder Hitzeschutz dürfen weiter abdunkeln.
+
+Die Reihenfolge ist fest, ebenso die höchstens 25 % beim Schlafen. Anpassen lassen sich:
+
+- **Eigene Situationen:** beliebige Entität, beliebiger Zustand, dazu eine feste Position oder
+  „halten“.
+- **Schlafen und Hitzeschutz** sind optional. Ohne Schlafsensor, Wetter oder Fensterrichtung greifen sie nicht.
+- **Positionen, Zeiten und Schwellen** haben Vorgaben, die sich ändern lassen, Positionen auch je Raum.
+
+Über alle Räume wird im selben Takt entschieden, Rollläden mit gleichem Ziel fahren gemeinsam los.
+Warum ein Raum so steht, zeigt seine Entität „Grund“.
 
 ## So sieht es aus
 
@@ -42,60 +52,66 @@ Beim Regenschutz steht je Raum, warum er gerade gilt oder nicht:
 
 Die Bilder zeigen ein erfundenes Haus.
 
-## Stand
+## Was es kann
 
-Stabil seit `2026.11.0`. Eingerichtet werden Haus und Räume, gerechnet wird mit Tagesablauf, Fenster, Schlafen,
-Hitzeschutz und Handbetrieb. Je Raum gibt es Grund, Zielposition, Fenster, Schlafen und einen
-Schalter für den Handbetrieb. Geht die letzte Person und eine gewählte Tür oder ein Fenster ist
-offen, kommt eine Push-Meldung. Situationen wie „Fernseher an“ oder ein Kinomodus halten einen Raum
-oder fahren ihn auf eine feste Position. Ist ein Raum abends warm, bleibt er zum Abkühlen offen, auf
-Wunsch nur, wenn es draußen kühler ist. Die Helligkeit zählt als Mittel über 10 Minuten, damit eine
-Wolke keine Fahrt auslöst, und ein dunkler Tag mit dichten Wolken bekommt auf Wunsch je Raum eine
-andere Position als der Abend. Nach Regen bei Frost fährt nichts, damit kein Rollladen festfriert.
-Alarmanlage, Rauchmelder oder Stromausfall fahren alle Räume, getrennt für „jemand zu Hause“ und
-„Haus leer“. Ein Wecker öffnet einen Raum zur Weckzeit, wenn die Person zu Hause ist. Eigene
-Rollladen-Gruppen fürs Haus, je Etage und je Raum fahren auch per Sprache im Gleichlauf, jede
-Ebene ist abwählbar und bekommt eigene Sprachnamen. Vorhänge werden erkannt und bekommen eigene
-Regeln, die Fensterrichtung lässt sich auf einer Karte oder mit dem Kompass des Handys festlegen,
-im Eckzimmer auch je Rollladen.
-Auf Wunsch kommen Meldungen per Push oder Durchsage, wenn ein Rollladen nicht erreichbar ist oder
-ein Raum in Handbetrieb geht, und bei Sicherheit auch nachts. Ein nicht erreichbarer Rollladen steht
-zusätzlich bei den Reparaturen. Weht Regen ins offene Fenster, fährt der Rollladen auf einen
-Regenspalt; Jalousien stellen bei Hitze ihre Lamellen schräg und fahren bei Sturm hoch. Im Urlaub
-folgt jeder Raum dem Tagesablauf leicht versetzt, damit das Haus bewohnt wirkt. Fenster mit Griff
-oder Kippsensor kennen gekippt und ganz offen. Hinweise melden Dauerkippen bei Kälte, zu viel Hitze
-von draußen und offene Fenster beim Scharfschalten der Alarmanlage. Je Raum gibt es eine
-Lüftungsempfehlung, ein Schimmelrisiko und die nächste Fahrt. Automationen rufen Facade Conductor
-über die Aktionen `pause`, `resume`, `wake` und `alarm` auf, statt selbst zu fahren.
+| Thema | Was passiert | Braucht |
+|---|---|---|
+| **Tag und Nacht** | Öffnet und schließt nach Uhrzeit und Sonnenstand, mit Sensor nach Helligkeit | nichts, für dunkle Tage einen Helligkeitssensor draußen |
+| **Hitze** | Verschattet Räume auf der Sonnenseite, Jalousien stellen die Lamellen schräg | Wetter mit Tagesvorhersage, Fensterrichtung |
+| **Abendkühlung** | Lässt warme Räume bis zur Nachtschließung offen | Temperatur im Raum |
+| **Fenster und Türen** | Hält einen Spalt zum Lüften frei und schließt nicht vor einer offenen Tür | Fensterkontakt |
+| **Regen** | Lässt am offenen Fenster nur einen schmalen Spalt | Regensensor, Fensterkontakt |
+| **Frost und Sturm** | Fährt nach Regen bei Frost nicht, zieht Jalousien bei Sturm hoch | Regen und Außentemperatur, für Sturm die Böen |
+| **Schlafen und Wecker** | Dunkelt ab, solange jemand schläft, und öffnet zur Weckzeit | Schlafsensor, Weckzeit |
+| **Alarm** | Fährt alle Räume bei Alarm, Rauch oder Stromausfall auf eine feste Position | die auslösende Entität |
+| **Urlaub** | Fährt jeden Raum leicht versetzt, damit das Haus bewohnt wirkt | nichts |
+| **Raumklima** | Zeigt Lüftungsempfehlung und Schimmelrisiko | Temperatur und Feuchte, drinnen und draußen |
 
-Versionen folgen dem Kalender wie bei Home Assistant: `2026.11.0` ist die Version vom November,
-`2026.11.0-beta.1` eine Beta dafür. Die Nummer sagt, wann eine Version erschien, nicht für welche
-Home-Assistant-Version sie gilt. Eine Beta wird stabil, wenn sie mindestens eine Woche ohne
-Eingriff im Betrieb lief, auch mit der neuen Home-Assistant-Version des Monats.
+Dazu kommen Rollladen-Gruppen für Haus, Etage und Raum, die auch auf Sprache hören, und Meldungen
+per Push oder Durchsage, etwa wenn beim Verlassen noch ein Fenster offen ist.
 
 ## Installation
+
+Voraussetzungen: Home Assistant ab 2026.9 und Rollläden, die sich auf eine Position in Prozent fahren
+lassen. Reine Auf-und-Zu-Rollläden gehen nicht.
 
 1. Einstellungen, Marketplace öffnen und nach „Facade Conductor“ suchen.
 2. Facade Conductor öffnen und installieren. Danach öffnet sich die Einrichtung, sonst unter
    Einstellungen, Geräte und Dienste, Integration hinzufügen: Facade Conductor.
-3. Das Haus einrichten. Gefragt wird nur ein Feld, „Wetter für den Hitzeschutz (optional)“: eine
-   Wetter-Entität mit Tagesvorhersage. Es darf leer bleiben, dann gibt es vorerst keinen Hitzeschutz.
-   Danach erscheint „Facade Conductor“ in der Seitenleiste: Dort zeigt die
-   Übersicht jeden Raum mit Position und Grund, unter „Räume“ werden Räume angelegt und eingestellt.
+3. Das Haus einrichten. Gefragt wird nur „Wetter für den Hitzeschutz (optional)“: eine Wetter-Entität
+   mit Tagesvorhersage. Bleibt das Feld leer, gibt es vorerst keinen Hitzeschutz.
+4. In der Seitenleiste „Facade Conductor“ öffnen und unter „Räume“ die Räume anlegen. Die Seite sehen
+   nur Administratoren.
 
 Bis Home Assistant 2026.10 heißt der Marketplace HACS: dort ebenso nach „Facade Conductor“ suchen,
 herunterladen, Home Assistant neu starten und die Integration hinzufügen.
 
-Wer Betas vorab testen möchte: ab Home Assistant 2026.12 im Marketplace Facade Conductor öffnen und
-„Vorabversionen einschließen“ bestätigen. Wer sie später wieder ausschließt, behält die installierte
-Beta, bis eine neuere stabile Version erscheint. In 2026.11 unter Geräte und Dienste, Marketplace,
-Gerät Facade Conductor die Entität „Vorabversion“ aktivieren und einschalten. Mit HACS bei Facade
-Conductor „Beta-Versionen anzeigen“ einschalten und am Gerät den Schalter „Vorabversion“ aktivieren.
+**Neu eingerichtet läuft alles im Probelauf.** Die Integration rechnet und zeigt je Raum „Grund“ und
+„Zielposition“, fährt aber nichts von selbst. So lässt sie sich neben bestehenden Automationen testen.
+Meldungen kommen schon, und wer eine Gruppe von Facade Conductor bedient, fährt damit auch jetzt.
 
-**Neu eingerichtet läuft alles im Probelauf.** Die Integration rechnet und zeigt je Raum
-„Grund“ und „Zielposition“, fährt aber nichts. So lässt sie sich neben bestehenden
-Automationen testen. Erst mit der Betriebsart „Automatik“ steuert sie die Rollläden. Dann
-sollten die alten Automationen für dieselben Rollläden aus sein.
+Passt alles, die Betriebsart auf „Automatik“ stellen, auf der Seite in der Seitenleiste oder über die
+Entität „Betriebsart“. Die alten Automationen für dieselben Rollläden dann ausschalten.
+
+### Aktualisieren
+
+Ein Update installieren und Home Assistant neu starten. Die Einstellungen bleiben erhalten.
+
+### Versionen und Betas
+
+Stabil seit `2026.11.0`. Die Nummer nennt Jahr und Monat, in dem eine Version erschien, nicht die nötige
+Home-Assistant-Version. Eine Beta wird stabil, wenn sie mindestens eine Woche ohne Eingriff im Betrieb
+lief, auch mit der neuen Home-Assistant-Version des Monats.
+
+Betas vorab testen:
+
+- **Ab Home Assistant 2026.12:** im Marketplace Facade Conductor öffnen und „Vorabversionen einschließen“
+  bestätigen. Wer sie später wieder ausschließt, behält die installierte Beta, bis eine neuere stabile
+  Version erscheint.
+- **In 2026.11:** unter Geräte und Dienste, Marketplace, Gerät Facade Conductor die Entität
+  „Vorabversion“ aktivieren und einschalten.
+- **Mit HACS:** bei Facade Conductor „Beta-Versionen anzeigen“ einschalten und am Gerät den Schalter
+  „Vorabversion“ aktivieren.
 
 ## Einstellungen
 
@@ -111,13 +127,15 @@ Was funktioniert, welche Entitäten es gibt, was nicht geht und was hilft, wenn 
 | Aktion | Wirkung | Felder |
 |---|---|---|
 | `facade_conductor.pause` | Setzt Räume in Handbetrieb, bis zur nächsten Tagesphase oder bis `resume` | `entity_id` |
-| `facade_conductor.resume` | Beendet den Handbetrieb. Ohne `entity_id` endet auch ein Alarm | `entity_id` |
-| `facade_conductor.wake` | Beendet Nacht und Schlafen bis mittags, am Nachmittag für eine Stunde | `entity_id` |
+| `facade_conductor.resume` | Beendet den Handbetrieb. Ohne `entity_id` endet auch ein Alarm, außer ein Melder löst noch aus | `entity_id` |
+| `facade_conductor.wake` | Beendet Nacht und Schlafen bis mittags, danach jeweils für eine Stunde | `entity_id` |
 | `facade_conductor.alarm` | Fährt alle Räume auf eine Position, wie ein Sicherheits-Auslöser | `position` |
 
 - `entity_id` (optional): eine Entität je Raum, etwa sein Schalter „Handbetrieb“. Leer heißt alle
   Räume. Gehört eine davon zu keinem Raum, bricht die Aktion mit einer Meldung ab und ändert nichts.
 - `position` (optional): 0 ist zu, 100 ist offen. Ohne Position endet der Alarm.
+
+Gefahren wird auch durch eine Aktion nur in der Betriebsart „Automatik“.
 
 ```yaml
 actions:
@@ -128,11 +146,12 @@ actions:
 
 ## Heizung bei offenem Fenster
 
-Jeder Raum mit Fensterkontakt bekommt den Sensor „Heizung pausieren“. Er ist an, wenn Fenster oder
-Tür seit 2 Minuten offen oder gekippt sind, und geht beim Schließen sofort wieder aus. Kontakt, Griff
-und Kippsensor sind darin schon zusammengeführt. Meldet der Kontakt kurz nichts, etwa bei einem
-Funkaussetzer, bleibt der letzte Stand bis zu 10 Minuten stehen. Er gilt auch im Probelauf. Eine Heizautomation kann
-ihn abfragen, die Entitäten unten sind Platzhalter:
+Jeder Raum mit Fensterkontakt bekommt den Sensor „Heizung pausieren“. Er geht an, wenn Fenster oder
+Tür seit 2 Minuten offen oder gekippt sind, und beim Schließen sofort wieder aus. Fällt der Kontakt kurz
+aus, gilt bis zu 10 Minuten der letzte Stand. Die Betriebsart spielt keine Rolle, der Sensor arbeitet
+auch im Probelauf.
+
+Eine Heizautomation kann ihn so abfragen, die Entitäten sind Platzhalter:
 
 ```yaml
 triggers:
@@ -148,8 +167,11 @@ actions:
       hvac_mode: "{{ 'off' if trigger.to_state.state == 'on' else 'heat' }}"
 ```
 
+Das Beispiel stellt nach dem Schließen immer auf Heizen, auch wenn das Thermostat vorher aus war. Wer
+die Heizung im Sommer abschaltet, ergänzt eine Bedingung.
+
 Thermostate mit eigenem Eingang für offene Fenster, etwa über Zigbee2MQTT, lassen sich auch direkt
-damit füttern. Schimmel ist bewusst kein Grund zum Pausieren: weniger Heizen macht die kälteste
+damit füttern. Schimmel ist bewusst kein Grund zum Pausieren: Weniger Heizen macht die kälteste
 Stelle der Wand feuchter.
 
 ## Entfernen
@@ -174,11 +196,28 @@ hilft die Diagnose: am Eintrag die drei Punkte, „Diagnose herunterladen“.
 One controller for shutters, curtains and windows in Home Assistant.
 
 **Why:** Separate automations send commands room by room, overwrite each other and never
-tell you why a shutter is where it is. Facade Conductor replaces them with a fixed priority
-per room (safety including lockout protection at open doors, manual, window, situations such as TV on or cinema mode,
-sleep, heat protection, daily schedule), decides
-all rooms in the same cycle, moves matching targets at the same time and exposes the reason
-as an entity.
+tell you why a shutter is where it is. Facade Conductor replaces them with a fixed priority per room:
+
+1. Safety: alarm, smoke or power failure, then frost, storm and lockout protection at open doors
+2. Manual mode
+3. Window tilted or open, also in the rain
+4. Your own situations, for example TV on or cinema mode
+5. Sleep
+6. Heat protection
+7. Daily schedule
+
+Whatever is higher up wins. Only situations give way: the room still closes at night, and sleep or heat
+protection may darken it further.
+
+The order is fixed, and so is the limit of 25 % during sleep. You can adjust:
+
+- **Your own situations:** any entity, any state, with a fixed position or "hold".
+- **Sleep and heat protection** are optional. Without a sleep sensor, weather or window direction they do
+  not apply.
+- **Positions, times and thresholds** have defaults you can change, positions also per room.
+
+All rooms are decided in the same cycle, and shutters with the same
+target start together. The entity "Reason" of each room tells you why it is where it is.
 
 **What it looks like:** the overview shows each room with position, target and reason.
 
@@ -198,44 +237,56 @@ Rain protection explains for each room why it applies or not.
 
 The pictures show an invented house.
 
-**Status:** stable since `2026.11.0`. Houses and rooms can be set up; daily schedule, windows, sleep, heat protection
-and manual moves are handled; each room has entities for reason, target position, window, sleep
-and a manual switch. When the last person leaves while a chosen door or window is open, a push
-message is sent. Situations such as "TV on" or a cinema mode hold a room or move it to a fixed
-position. A room that is warm in the evening stays open to cool down, optionally only when it is cooler
-outside. Brightness is averaged over 10 minutes so a cloud does not move anything, and a dark day under thick
-clouds can have another position per room than the evening. After rain in
-frost nothing moves so no shutter freezes. Alarm, smoke or power failure move
-all rooms, an alarm clock opens a room at wake-up time while its person is home, group covers for
-the house, each floor and each room work by voice (each level optional, with its own voice names),
-curtains get their own rules and the window direction can be set on a map or with the phone's
-compass, per shutter in corner rooms. Optional push messages or announcements report unreachable
-shutters, manual mode and safety, the latter also at night; unreachable shutters also show up in
-Repairs. Rain blowing into an open window moves the shutter to a rain gap, venetian blinds tilt
-their slats against the sun and go up in a storm, and a vacation mode staggers each room's schedule
-so the house looks lived in. Window handles or tilt sensors tell tilted from fully open; hints report
-constant tilting in the cold, heat from outside and open windows when the alarm is armed. Each room
-gets ventilation advice, a mould risk and its next move, and automations call the actions `pause`,
-`resume`, `wake` and `alarm` instead of moving shutters themselves. Versions follow the calendar like Home Assistant: `2026.11.0` is the November release.
+**What it does:**
+
+| Topic | What happens | Needs |
+|---|---|---|
+| **Day and night** | Opens and closes by time and sun position, with a sensor by brightness | nothing, for dark days an outdoor brightness sensor |
+| **Heat** | Shades rooms on the sunny side, venetian blinds tilt their slats | weather with a daily forecast, window direction |
+| **Evening cooling** | Keeps warm rooms open until night closing | room temperature |
+| **Windows and doors** | Keeps a gap for ventilation and does not close in front of an open door | window contact |
+| **Rain** | Leaves only a small gap at an open window | rain sensor, window contact |
+| **Frost and storm** | Does not move in frost after rain, raises venetian blinds in a storm | rain and outdoor temperature, gusts for storms |
+| **Sleep and alarm clock** | Darkens while someone sleeps and opens at the alarm time | sleep sensor, alarm time |
+| **Alarm** | Moves all rooms to a fixed position on alarm, smoke or power failure | the triggering entity |
+| **Vacation** | Moves each room slightly staggered so the house looks lived in | nothing |
+| **Room climate** | Shows ventilation advice and mould risk | temperature and humidity, inside and outside |
+
+There are also cover groups for the house, each floor and each room that listen to voice commands, and
+messages as push or announcement, for example when a window is still open as you leave.
 
 **Installation:**
+
+You need Home Assistant 2026.9 or newer and shutters that can move to a position in percent. Shutters with
+only open and close do not work.
 
 1. Go to Settings, Marketplace and search for "Facade Conductor".
 2. Open Facade Conductor and install it. The setup opens afterwards; otherwise add the integration
    under Settings, Devices & services.
+3. Set up the house. The only field is "Weather for heat protection (optional)": a weather entity with a
+   daily forecast. If it stays empty, there is no heat protection for now.
+4. Open "Facade Conductor" in the sidebar and add your rooms under "Rooms". Only administrators see this
+   page.
 
 Up to Home Assistant 2026.10 the Marketplace is called HACS: search for "Facade Conductor" there as
 well, download it, restart Home Assistant and add the integration.
 
-The setup asks for one field only, "Weather for heat protection (optional)": a weather entity with a
-daily forecast. It may stay empty, then there is no heat protection for now. Rooms are added and
-adjusted on the Facade Conductor page in the sidebar. New setups start in **dry run**: reasons and target positions
-are shown, nothing moves until you switch the operating mode to automatic. To test betas early,
-open Facade Conductor in the Marketplace from Home Assistant 2026.12 and confirm "Include
-pre-releases". If you exclude them again later, an installed beta stays until a newer stable version
-is out. In 2026.11, enable the "Pre-release" entity on the Facade Conductor device under Settings,
-Devices & services, Marketplace and turn it on. In HACS, enable "Show beta versions" and the
-"Pre-release" switch on the device.
+**New setups start in dry run.** Reasons and target positions are shown, but nothing moves by itself, so you
+can test it next to existing automations. Messages already arrive, and if you operate one of Facade
+Conductor's groups, it does move. When everything fits, switch the operating mode to "Automatic" on the page
+in the sidebar or with the entity "Operating mode", and turn off the old automations for the same shutters.
+
+**Updating:** install the update and restart Home Assistant. Your settings are kept.
+
+**Versions and betas:** stable since `2026.11.0`. The number is the year and month of the release, not the
+Home Assistant version it needs. A beta becomes stable after running for at least a week without
+intervention, including with the new Home Assistant version of the month. To get betas:
+
+- **From Home Assistant 2026.12:** open Facade Conductor in the Marketplace and confirm "Include
+  pre-releases". If you exclude them again later, an installed beta stays until a newer stable version is out.
+- **In 2026.11:** enable the "Pre-release" entity on the Facade Conductor device under Settings,
+  Devices & services, Marketplace and turn it on.
+- **With HACS:** enable "Show beta versions" and the "Pre-release" switch on the device.
 
 **Settings:** all settings for house and rooms, with meaning and default: [docs/settings.md](docs/settings.md).
 
@@ -247,18 +298,22 @@ and what helps if something is wrong: [docs/help.md](docs/help.md).
 | Action | Effect | Fields |
 |---|---|---|
 | `facade_conductor.pause` | Puts rooms into manual mode, until the next phase of the day or until `resume` | `entity_id` |
-| `facade_conductor.resume` | Ends manual mode. Without `entity_id`, an alarm ends too | `entity_id` |
-| `facade_conductor.wake` | Ends night and sleep until noon, in the afternoon for one hour | `entity_id` |
+| `facade_conductor.resume` | Ends manual mode. Without `entity_id`, an alarm ends too, unless a detector is still triggered | `entity_id` |
+| `facade_conductor.wake` | Ends night and sleep until noon, after noon for one hour at a time | `entity_id` |
 | `facade_conductor.alarm` | Moves all rooms to a position, like a safety trigger | `position` |
 
 - `entity_id` (optional): one entity per room, such as its "Manual" switch. Empty means all
   rooms. If one of them belongs to no room, the action stops with a message and changes nothing.
 - `position` (optional): 0 is closed, 100 is open. Without a position the alarm ends.
 
+Actions, too, only move shutters in the operating mode "Automatic".
+
 **Heating:** each room with a window contact gets the sensor "Pause heating". It turns on when a
-window or door has been open or tilted for 2 minutes and off as soon as it closes, also in dry run.
-A heating automation can use it like the example above. Mould risk is deliberately no reason to
-pause: less heating makes the coldest spot of the wall damper.
+window or door has been open or tilted for 2 minutes and off as soon as it closes, in every operating mode.
+A heating automation can use it like the [example above](#heizung-bei-offenem-fenster). That example always
+switches to heating after closing, even if the thermostat was off before: add a condition if you turn the
+heating off in summer. Mould risk is deliberately no reason to pause: less heating makes the coldest spot of
+the wall damper.
 
 **Removal:**
 
