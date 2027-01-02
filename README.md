@@ -75,6 +75,10 @@ per Push oder Durchsage, etwa wenn beim Verlassen noch ein Fenster offen ist.
 Voraussetzungen: Home Assistant ab 2026.9 und Rollläden, die sich auf eine Position in Prozent fahren
 lassen. Reine Auf-und-Zu-Rollläden gehen nicht.
 
+[![Facade Conductor in Home Assistant öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=SekaiMedia&repository=FaCo&category=integration)
+
+Der Knopf öffnet Facade Conductor direkt in deinem Home Assistant. Von Hand geht es so:
+
 1. Einstellungen, Marketplace öffnen und nach „Facade Conductor“ suchen.
 2. Facade Conductor öffnen und installieren. Danach öffnet sich die Einrichtung, sonst unter
    Einstellungen, Geräte und Dienste, Integration hinzufügen: Facade Conductor.
@@ -259,6 +263,10 @@ messages as push or announcement, for example when a window is still open as you
 
 You need Home Assistant 2026.9 or newer and shutters that can move to a position in percent. Shutters with
 only open and close do not work.
+
+[![Open Facade Conductor in Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=SekaiMedia&repository=FaCo&category=integration)
+
+The button opens Facade Conductor directly in your Home Assistant. To do it by hand:
 
 1. Go to Settings, Marketplace and search for "Facade Conductor".
 2. Open Facade Conductor and install it. The setup opens afterwards; otherwise add the integration
